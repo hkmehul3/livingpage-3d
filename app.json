@@ -1,0 +1,39 @@
+{
+  "expo": {
+    "name": "LivingPage 3D",
+    "slug": "livingpage-3d",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.livingpage3d.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "LivingPage 3D uses your camera to scan printed book pages and lift drawings into 3D.",
+        "NSMicrophoneUsageDescription": "LivingPage 3D uses your microphone so you can interrupt and ask the voice tutor questions.",
+        "NSPhotoLibraryUsageDescription": "LivingPage 3D lets you pick a photo of a book page from your library."
+      }
+    },
+    "android": {
+      "package": "com.livingpage3d.app",
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow LivingPage 3D to point at book pages and lift illustrations into 3D."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow LivingPage 3D to scan book page photos from your library."
+        }
+      ]
+    ]
+  }
+}
