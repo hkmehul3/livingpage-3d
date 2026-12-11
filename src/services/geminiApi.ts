@@ -73,16 +73,22 @@ Rules when detected is true:
    - "actionLabel": exciting 1-2 word trigger button (e.g. "Erupt!", "Sprint Beat", "Bloom!", "Sparkle!").
    - "particleStyle": "rise" | "burst" | "flow" | "orbit" | "sparkle".
    - "particleColor": vivid hex color for live 3D particles.
-4. VOICE PERFORMANCE ("summary", "voicePersona", "voiceRate", "voicePitch"):
-   - DO NOT give a dry meta-explanation like "This page shows a poem about...".
-   - Instead, **READ THE ACTUAL PAGE ALOUD** and BECOME the voice that matches the page:
-     * **Poetry** ("poet", rate 0.84, pitch 0.95): Recite the actual poem printed on the page word-for-word with lyrical pauses.
-     * **Fiction / Storybook** ("storyteller", rate 0.92, pitch 1.0): Read the actual story passage aloud with warmth and drama.
-     * **Children's Book** ("playful", rate 0.95, pitch 1.08): Read aloud with wonder and playfulness.
-     * **History / Speech / Philosophy** ("dramatic", rate 0.88, pitch 0.95): Deliver the text with gravitas.
-     * **Science / Textbook Diagram** ("educator", rate 1.0, pitch 1.0): Read the key heading/text and bring the 3D simulation to life.
-   - Put this full spoken performance in "summary" (4-8 lines or full stanza).
-5. Include 3 curious follow-up questions tailored strictly to THIS page.
+4. FAST EXPRESSIVE VOICE PERFORMANCE + SYNCED 3D CHOREOGRAPHY ("storyBeats", "summary", "voicePersona", "voiceRate", "voicePitch"):
+   - DO NOT give a dry meta-explanation ("This page shows..."). READ THE ACTUAL PAGE ALOUD in-character!
+   - Keep it punchy and fast to speak (~30 to 55 words total) broken into **3 to 4 synced "storyBeats"** so the 3D AR scene transforms live as the voice speaks:
+     * **Poetry** ("poet", rate 0.85, pitch 0.95): Recite the key stanza(s) word-for-word with lyrical rhythm.
+     * **Storybook / Fiction** ("storyteller", rate 0.94, pitch 1.0): Read the vivid core lines aloud dramatically.
+     * **Kids' Book** ("playful", rate 0.96, pitch 1.08): Read aloud with bright wonder.
+     * **History / Speech** ("dramatic", rate 0.9, pitch 0.95): Deliver with gravitas.
+     * **Science / Diagram** ("educator", rate 1.0, pitch 1.0): Bring the diagram to life step-by-step.
+   - For each beat in "storyBeats":
+     * "text": 1-2 short spoken lines for that moment.
+     * "focusPartId": exact id of a part from "parts" to spotlight & rotate toward during this beat (or null).
+     * "moodColor": vivid hex color that shifts the 3D lighting & particles as the mood evolves across beats!
+     * "exploded": true on a beat that reveals inside parts, false otherwise.
+     * "triggerBurst": true on the most dramatic/climax beat to fire a live 3D particle shockwave!
+   - Put the joined spoken text of all beats into "summary".
+5. Include 3 short follow-up questions tailored to THIS page.
 
 Return strictly valid JSON matching the schema.`;
 
@@ -117,6 +123,20 @@ Return strictly valid JSON matching the schema.`;
             voiceRate: { type: 'number' },
             voicePitch: { type: 'number' },
             summary: { type: 'string' },
+            storyBeats: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  text: { type: 'string' },
+                  focusPartId: { type: ['string', 'null'] },
+                  moodColor: { type: 'string' },
+                  exploded: { type: 'boolean' },
+                  triggerBurst: { type: 'boolean' },
+                },
+                required: ['text', 'focusPartId', 'moodColor', 'exploded', 'triggerBurst'],
+              },
+            },
             accentColor: { type: 'string' },
             simulation: {
               type: 'object',
@@ -220,9 +240,23 @@ Return strictly valid JSON matching the schema.`;
       mode: parsed.mode || 'educational',
       preferredVisual: parsed.preferredVisual || (parsed.voicePersona === 'poet' ? 'artpop' : 'model3d'),
       voicePersona: parsed.voicePersona || 'storyteller',
-      voiceRate: typeof parsed.voiceRate === 'number' ? Math.max(0.7, Math.min(1.2, parsed.voiceRate)) : 0.92,
+      voiceRate: typeof parsed.voiceRate === 'number' ? Math.max(0.7, Math.min(1.2, parsed.voiceRate)) : 0.94,
       voicePitch: typeof parsed.voicePitch === 'number' ? Math.max(0.8, Math.min(1.2, parsed.voicePitch)) : 1.0,
-      summary: parsed.summary || 'Your page is now live in 3D.',
+      summary:
+        parsed.summary ||
+        (Array.isArray(parsed.storyBeats) ? parsed.storyBeats.map((b: any) => b.text).join(' ') : '') ||
+        'Your page is now live in 3D.',
+      storyBeats: Array.isArray(parsed.storyBeats) && parsed.storyBeats.length > 0
+        ? parsed.storyBeats
+        : [
+            {
+              text: parsed.summary || 'Your page is now live in 3D.',
+              focusPartId: parsed.parts?.[0]?.id || null,
+              moodColor: parsed.accentColor || '#38bdf8',
+              exploded: false,
+              triggerBurst: true,
+            },
+          ],
       accentColor: parsed.accentColor || '#38bdf8',
       simulation: parsed.simulation || {
         speedLabel: 'Speed',

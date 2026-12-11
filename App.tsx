@@ -78,6 +78,9 @@ export default function App() {
   const [simSpeed, setSimSpeed] = useState(1.0);
   const [simIntensity, setSimIntensity] = useState(0.75);
   const [actionPulse, setActionPulse] = useState(0);
+  const [activeBeatIndex, setActiveBeatIndex] = useState(0);
+  const [activeMoodColor, setActiveMoodColor] = useState('#38bdf8');
+  const lastAppliedBeatRef = useRef(-1);
 
   // Clean Minimal HUD popovers
   const [showControls, setShowControls] = useState(false);
@@ -109,16 +112,36 @@ export default function App() {
   }, []);
 
   const speak = useCallback(
-    async (text: string, page?: ScannedPage3D | null) => {
+    async (text: string, page?: ScannedPage3D | null, syncBeats = false) => {
       if (!voiceEnabled || !text.trim()) return;
       const target = page ?? page3D;
+      const beats = target?.storyBeats || [];
+      lastAppliedBeatRef.current = -1;
+
       await speakExpressive({
         text,
         persona: target?.voicePersona || 'storyteller',
-        rate: target?.voiceRate ?? 0.92,
+        rate: target?.voiceRate ?? 0.94,
         pitch: target?.voicePitch ?? 1.0,
         apiKey,
         onStart: () => setIsSpeaking(true),
+        onProgress: syncBeats && beats.length > 0
+          ? (progress) => {
+              const idx = Math.min(beats.length - 1, Math.floor(progress * beats.length));
+              if (idx !== lastAppliedBeatRef.current) {
+                lastAppliedBeatRef.current = idx;
+                const beat = beats[idx];
+                setActiveBeatIndex(idx);
+                if (beat.focusPartId) setSelectedPartId(beat.focusPartId);
+                if (beat.moodColor) setActiveMoodColor(beat.moodColor);
+                setExploded(Boolean(beat.exploded));
+                if (beat.triggerBurst) {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                  setActionPulse((c) => c + 1);
+                }
+              }
+            }
+          : undefined,
         onEnd: () => setIsSpeaking(false),
       });
     },
@@ -134,7 +157,7 @@ export default function App() {
 
     try {
       const frame = await cameraRef.current.takePictureAsync({
-        quality: 0.45,
+        quality: 0.22,
         base64: true,
         shutterSound: false,
       });
@@ -145,7 +168,9 @@ export default function App() {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         setPage3D(res.page);
         setVisualMode(res.page.preferredVisual || 'model3d');
-        setSelectedPartId(null);
+        setSelectedPartId(res.page.storyBeats?.[0]?.focusPartId || null);
+        setActiveBeatIndex(0);
+        setActiveMoodColor(res.page.storyBeats?.[0]?.moodColor || res.page.accentColor || '#38bdf8');
         setExploded(false);
         setArDeskMode(true);
         setShowLabels(false);
@@ -155,7 +180,7 @@ export default function App() {
         setSimSpeed(1.0);
         setSimIntensity(0.75);
         setMessages([{ id: `intro-${Date.now()}`, role: 'tutor', text: res.page.summary }]);
-        speak(res.page.summary, res.page);
+        speak(res.page.summary, res.page, true);
       } else {
         setStatusHint(res.hint || 'Aim at a book page & hold steady');
       }
@@ -297,7 +322,11 @@ export default function App() {
     );
   }
 
-  const latestText = messages[messages.length - 1]?.text || '';
+  const activeBeatText =
+    isSpeaking && page3D?.storyBeats?.[activeBeatIndex]?.text
+      ? page3D.storyBeats[activeBeatIndex].text
+      : messages[messages.length - 1]?.text || '';
+  const latestText = activeBeatText;
 
   return (
     <KeyboardAvoidingView
@@ -330,6 +359,9 @@ export default function App() {
           simSpeed={simSpeed}
           simIntensity={simIntensity}
           actionPulse={actionPulse}
+          isSpeaking={isSpeaking}
+          moodColor={activeMoodColor}
+          beatIndex={activeBeatIndex}
         />
       )}
 
@@ -586,13 +618,13 @@ export default function App() {
               </TouchableOpacity>
             )}
 
-            {/* Replay Audio */}
+            {/* Replay Audio + Synced AR Performance */}
             {!isSpeaking && (
               <TouchableOpacity
                 style={styles.dockIconBtn}
                 onPress={() => {
                   setVoiceEnabled(true);
-                  speak(latestText || page3D.summary, page3D);
+                  speak(page3D.summary, page3D, true);
                 }}
               >
                 <Volume2 size={18} color="#e2e8f0" />

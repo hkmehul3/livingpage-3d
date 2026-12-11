@@ -100,14 +100,16 @@ export async function speakExpressive(params: {
   pitch: number;
   apiKey: string;
   onStart: () => void;
+  onProgress?: (progress: number) => void;
   onEnd: () => void;
 }): Promise<void> {
-  const { text, persona, rate, pitch, apiKey, onStart, onEnd } = params;
+  const { text, persona, rate, pitch, apiKey, onStart, onProgress, onEnd } = params;
   if (!text.trim()) return;
 
   await stopAllVoice();
   const myGen = speakGeneration;
   onStart();
+  onProgress?.(0);
 
   if (apiKey.trim()) {
     const voiceSpec = PERSONA_VOICE_MAP[persona] || PERSONA_VOICE_MAP.storyteller;
@@ -162,11 +164,14 @@ export async function speakExpressive(params: {
 
         if (myGen !== speakGeneration) return;
 
-        const player = createAudioPlayer({ uri: outFile.uri });
+        const player = createAudioPlayer({ uri: outFile.uri }, { updateInterval: 180 });
         player.volume = 1.0;
         activePlayer = player;
 
         const sub = player.addListener('playbackStatusUpdate', (status) => {
+          if (status.duration > 0 && status.playing) {
+            onProgress?.(Math.min(0.99, status.currentTime / status.duration));
+          }
           if (status.didJustFinish) {
             sub.remove();
             if (activePlayer === player) activePlayer = null;
@@ -175,6 +180,7 @@ export async function speakExpressive(params: {
             } catch {
               // ignore
             }
+            onProgress?.(1);
             onEnd();
           }
         });
@@ -189,13 +195,22 @@ export async function speakExpressive(params: {
 
   // Graceful fallback to native OS TTS if Gemini TTS is unavailable/rate-limited
   if (myGen !== speakGeneration) return;
+  const totalLen = Math.max(1, text.length);
   Speech.speak(text, {
     language: 'en-US',
     rate,
     pitch,
     volume: 1.0,
     useApplicationAudioSession: false,
-    onDone: onEnd,
+    onBoundary: (ev: any) => {
+      if (typeof ev?.charIndex === 'number') {
+        onProgress?.(Math.min(0.99, ev.charIndex / totalLen));
+      }
+    },
+    onDone: () => {
+      onProgress?.(1);
+      onEnd();
+    },
     onStopped: onEnd,
     onError: onEnd,
   });

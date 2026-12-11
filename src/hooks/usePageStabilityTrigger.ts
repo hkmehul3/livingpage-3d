@@ -42,7 +42,7 @@ export function usePageStabilityTrigger(enabled: boolean, onSteady: () => void):
         if (steadySince === null) {
           steadySince = now;
           setState('settling');
-        } else if (now - steadySince >= 1150) {
+        } else if (now - steadySince >= 650) {
           armed = false;
           steadySince = null;
           setState('ready');

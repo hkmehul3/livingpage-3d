@@ -51,6 +51,14 @@ export interface SimulationConfig {
   particleColor: string;
 }
 
+export interface StoryBeat {
+  text: string;
+  focusPartId: string | null;
+  moodColor: string;
+  exploded: boolean;
+  triggerBurst: boolean;
+}
+
 export interface ScannedPage3D {
   title: string;
   subtitle: string;
@@ -60,6 +68,7 @@ export interface ScannedPage3D {
   voiceRate: number;
   voicePitch: number;
   summary: string;
+  storyBeats: StoryBeat[];
   accentColor: string;
   simulation: SimulationConfig;
   parts: GeneratedPart[];

@@ -17,6 +17,9 @@ interface Living3DViewProps {
   simSpeed: number;
   simIntensity: number;
   actionPulse: number;
+  isSpeaking: boolean;
+  moodColor: string;
+  beatIndex: number;
 }
 
 function clamp(v: number, min: number, max: number) {
@@ -73,6 +76,9 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
   simSpeed,
   simIntensity,
   actionPulse,
+  isSpeaking,
+  moodColor,
+  beatIndex,
 }) => {
   const [labels, setLabels] = useState<ProjectedLabel[]>([]);
   const rafRef = useRef<number>(0);
@@ -97,6 +103,9 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const modelRootRef = useRef<THREE.Group | null>(null);
 
+  const targetMoodRef = useRef(new THREE.Color(page.accentColor || '#38bdf8'));
+  const beatTurnRef = useRef(0);
+
   const stateRef = useRef({
     selectedPartId,
     exploded,
@@ -106,6 +115,7 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
     simSpeed,
     simIntensity,
     visualMode,
+    isSpeaking,
     onTapPart,
   });
   stateRef.current = {
@@ -117,8 +127,25 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
     simSpeed,
     simIntensity,
     visualMode,
+    isSpeaking,
     onTapPart,
   };
+
+  useEffect(() => {
+    try {
+      targetMoodRef.current.set(moodColor || page.accentColor || '#38bdf8');
+    } catch {
+      // ignore invalid hex
+    }
+  }, [moodColor, page.accentColor]);
+
+  useEffect(() => {
+    if (beatIndex > 0) {
+      // Smoothly turn the 3D scene to reveal a fresh angle on each new voice beat!
+      beatTurnRef.current += 0.9;
+      wobbleRef.current = Math.max(wobbleRef.current, 0.45);
+    }
+  }, [beatIndex]);
 
   useEffect(() => {
     if (actionPulse > 0) {
@@ -483,9 +510,28 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
       burstEnergyRef.current = Math.max(0, burstEnergyRef.current - dt * 0.85);
       wobbleRef.current = Math.max(0, wobbleRef.current - dt * 2.0);
 
-      const effectiveSpeed = st.simSpeed * (1 + burstEnergyRef.current * 2.2);
-      const effectiveIntensity = clamp(st.simIntensity + burstEnergyRef.current * 0.75, 0.05, 1.8);
+      const voiceBoost = st.isSpeaking ? 1.35 : 0.85;
+      const effectiveSpeed = st.simSpeed * voiceBoost * (1 + burstEnergyRef.current * 2.2);
+      const effectiveIntensity = clamp(
+        st.simIntensity * (st.isSpeaking ? 1.25 : 0.85) + burstEnergyRef.current * 0.75,
+        0.05,
+        1.9
+      );
       simTime += dt * effectiveSpeed;
+
+      // Smoothly morph AR lighting, pedestal ring, art border, and particles to match the voice's mood!
+      const lerpAlpha = Math.min(1, dt * 3.5);
+      underGlow.color.lerp(targetMoodRef.current, lerpAlpha);
+      (outerRing.material as THREE.MeshBasicMaterial).color.lerp(targetMoodRef.current, lerpAlpha);
+      (borderGlow.material as THREE.LineBasicMaterial).color.lerp(targetMoodRef.current, lerpAlpha);
+      pMat.color.lerp(targetMoodRef.current, lerpAlpha);
+
+      // Smoothly turn scene as new voice beats arrive
+      if (beatTurnRef.current > 0.005) {
+        const step = beatTurnRef.current * Math.min(1, dt * 3.2);
+        rotationRef.current.y += step;
+        beatTurnRef.current -= step;
+      }
 
       // Auto-adapt live if screen resolution or orientation changes
       if (gl.drawingBufferWidth !== bufW || gl.drawingBufferHeight !== bufH) {
