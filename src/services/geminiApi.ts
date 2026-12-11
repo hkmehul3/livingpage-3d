@@ -17,7 +17,6 @@ async function callWithFallback(bodyBuilder: (model: string) => Record<string, a
     const data = await res.json();
     if (res.ok) return data;
     lastError = data?.error?.message || `Gemini API error (${res.status})`;
-    // Only fail over to next model on rate-limit / quota (429) or overload (503)
     if (res.status !== 429 && res.status !== 503) {
       throw new Error(lastError);
     }
@@ -46,11 +45,6 @@ export interface AutoDetectResult {
   page?: ScannedPage3D;
 }
 
-/**
- * Automatically inspects a live camera frame with Gemini 4 Hydrogen.
- * Returns { detected: false } if there's no book page/drawing in view yet,
- * or { detected: true, page } with a custom interactive 3D model blueprint the instant one appears.
- */
 export async function autoDetectPageTo3D(
   imageBase64: string,
   photoUri: string,
@@ -59,34 +53,35 @@ export async function autoDetectPageTo3D(
   const cleanBase64 = imageBase64.replace(/^data:[^;]+;base64,/, '');
 
   const prompt = `You are the live automatic vision + 3D engine for LivingPage 3D.
-The user is holding their phone camera up — NO shutter button, completely automatic.
+The user is holding their phone camera up — completely automatic.
 
-Step 1: Look at this live camera frame. Is there a visible printed book page, textbook diagram, storybook illustration, notebook sketch, or drawing in frame?
-- If NO (just a blank desk, floor, ceiling, face, dark/blurry frame, or no page/drawing): set "detected": false, give a 3-5 word "hint" like "Point at a book page", and leave parts empty.
-- If YES: set "detected": true and immediately design a recognizable, vivid, interactive 3D model of the main drawing/subject on that page to rise off the paper in Three.js!
+Step 1: Is there a visible printed book page, textbook diagram, poem, storybook illustration, notebook sketch, or drawing in frame?
+- If NO (blank desk, floor, ceiling, face, dark/blurry frame): set "detected": false, give a 3-5 word "hint" like "Point at a book page", and leave parts empty.
+- If YES: set "detected": true and immediately craft a richly detailed, recognizable, interactive 3D sculpture of the subject on that page for Three.js!
 
 Rules when detected is true:
-1. Break the main subject on the page into 3 to 6 named interactive "parts".
-2. Compose each part from 1 to 5 crisp 3D primitives ("sphere", "box", "cylinder", "cone", "torus", "capsule") in a unified coordinate space:
-   - Centered around x: 0, y: 1.2, z: 0 (bounds roughly x: [-1.3, 1.3], y: [0.2, 2.3], z: [-1.3, 1.3]).
-   - Use accurate vivid hex colors, optional emissive glow, and opacity < 1 for glass/water/membranes.
+1. Break the subject into 3 to 6 named interactive "parts".
+2. Build each part from 2 to 6 crisp 3D shapes:
+   - Supported types: "sphere", "box", "cylinder", "cone", "torus", "capsule", "ring", "octahedron", "dodecahedron", and "tube" (for smooth curved organic geometry like blood vessels, vines, tails, rivers, stems, lightning, DNA strands — when using "tube", provide 3-5 3D control points in "points" and optional "radius" like 0.09!).
+   - Keep everything centered around x: 0, y: 1.2, z: 0 (bounds x: [-1.4, 1.4], y: [0.2, 2.4], z: [-1.4, 1.4]).
+   - Use vivid, accurate hex colors, emissive glow for light/energy/stars/lava/magic, and opacity < 1 for glass/water/membranes.
    - Give each part an "explodeOffset" [dx, dy, dz] and an "animation": "none" | "pulse" | "float" | "spin" | "orbit" | "bob".
 3. Design an interactive AR "simulation" tailored to THIS subject:
-   - "speedLabel": short 1-2 word label for animation speed (e.g. "Heart Rate", "Orbit Speed", "Wind Speed", "RPM").
-   - "intensityLabel": short 1-2 word label for energy/particle force (e.g. "Pressure", "Sunlight", "Voltage", "Magic").
-   - "actionLabel": exciting 1-2 word trigger button (e.g. "Erupt!", "Sprint Beat", "Photosynthesize", "Ignite", "Jump!").
-   - "particleStyle": "rise" (ash/bubbles/heat), "burst" (explosions/pollen/sparks), "flow" (blood/electricity/water), "orbit" (electrons/moons/fireflies), or "sparkle" (story magic).
-   - "particleColor": vivid hex color for the live 3D particles.
+   - "speedLabel": 1-2 word speed label (e.g. "Heart Rate", "Orbit Speed", "Wind", "Tempo").
+   - "intensityLabel": 1-2 word intensity label (e.g. "Pressure", "Sunlight", "Magic", "Energy").
+   - "actionLabel": exciting 1-2 word trigger button (e.g. "Erupt!", "Sprint Beat", "Bloom!", "Sparkle!").
+   - "particleStyle": "rise" | "burst" | "flow" | "orbit" | "sparkle".
+   - "particleColor": vivid hex color for live 3D particles.
 4. VOICE PERFORMANCE ("summary", "voicePersona", "voiceRate", "voicePitch"):
-   - DO NOT give a dry meta-explanation like "This page shows a poem about..." or "This is a picture of...".
-   - Instead, **READ THE ACTUAL PAGE ALOUD** and BECOME the voice that matches the page's genre:
-     * **Poetry** ("voicePersona": "poet", voiceRate: 0.82, voicePitch: 0.94): Recite the actual poem printed on the page word-for-word with natural pauses (use commas, ellipses, and line breaks for rhythmic cadence) like a soulful poet performing on stage!
-     * **Fiction / Storybook** ("voicePersona": "storyteller", voiceRate: 0.92, voicePitch: 1.0): Read the actual story passage on the page aloud with warmth, drama, and immersion like an audiobook narrator!
-     * **Children's Picture Book** ("voicePersona": "playful", voiceRate: 0.95, voicePitch: 1.08): Read the page aloud with wonder and playfulness!
-     * **History / Speech / Philosophy** ("voicePersona": "dramatic", voiceRate: 0.88, voicePitch: 0.95): Deliver the text with gravitas and presence!
-     * **Science / Textbook Diagram** ("voicePersona": "educator", voiceRate: 1.0, voicePitch: 1.0): Read the key heading/text and bring the live 3D simulation to life enthusiastically!
-   - Put this full spoken performance in "summary" (if the page has lots of text, read the opening 4-8 lines or full stanza clearly).
-5. Also include 3 curious follow-up questions tailored strictly to THIS page.
+   - DO NOT give a dry meta-explanation like "This page shows a poem about...".
+   - Instead, **READ THE ACTUAL PAGE ALOUD** and BECOME the voice that matches the page:
+     * **Poetry** ("poet", rate 0.84, pitch 0.95): Recite the actual poem printed on the page word-for-word with lyrical pauses.
+     * **Fiction / Storybook** ("storyteller", rate 0.92, pitch 1.0): Read the actual story passage aloud with warmth and drama.
+     * **Children's Book** ("playful", rate 0.95, pitch 1.08): Read aloud with wonder and playfulness.
+     * **History / Speech / Philosophy** ("dramatic", rate 0.88, pitch 0.95): Deliver the text with gravitas.
+     * **Science / Textbook Diagram** ("educator", rate 1.0, pitch 1.0): Read the key heading/text and bring the 3D simulation to life.
+   - Put this full spoken performance in "summary" (4-8 lines or full stanza).
+5. Include 3 curious follow-up questions tailored strictly to THIS page.
 
 Return strictly valid JSON matching the schema.`;
 
@@ -157,7 +152,18 @@ Return strictly valid JSON matching the schema.`;
                       properties: {
                         type: {
                           type: 'string',
-                          enum: ['sphere', 'box', 'cylinder', 'cone', 'torus', 'capsule'],
+                          enum: [
+                            'sphere',
+                            'box',
+                            'cylinder',
+                            'cone',
+                            'torus',
+                            'capsule',
+                            'tube',
+                            'ring',
+                            'octahedron',
+                            'dodecahedron',
+                          ],
                         },
                         pos: { type: 'array', items: { type: 'number' } },
                         scale: { type: 'array', items: { type: 'number' } },
@@ -168,6 +174,11 @@ Return strictly valid JSON matching the schema.`;
                         roughness: { type: 'number' },
                         metalness: { type: 'number' },
                         opacity: { type: 'number' },
+                        points: {
+                          type: 'array',
+                          items: { type: 'array', items: { type: 'number' } },
+                        },
+                        radius: { type: 'number' },
                       },
                       required: ['type', 'pos', 'scale', 'rot', 'color'],
                     },
@@ -224,22 +235,29 @@ Return strictly valid JSON matching the schema.`;
   };
 }
 
+export interface TutorReply {
+  transcript?: string;
+  answer: string;
+  highlightPartId: string | null;
+  sceneAction: SceneAction;
+  triggerAction?: boolean;
+}
+
 export async function askPageTutor(
   question: string,
   page: ScannedPage3D,
   history: TutorMessage[],
   apiKey: string
-): Promise<{ answer: string; highlightPartId: string | null; sceneAction: SceneAction }> {
+): Promise<TutorReply> {
   const partList = page.parts
     .map((p) => `- id: "${p.id}", name: "${p.name}" (${p.shortRole})`)
     .join('\n');
 
   const prompt = `You are performing as a "${page.voicePersona}" voice inside a 3D Living Book mobile app.
-Stay in that exact persona and tone (if "poet", reply with lyrical warmth and poetic sensibility; if "storyteller", speak vividly in-story; if "playful", be joyful; if "dramatic", be resonant; if "educator", be clear and exciting).
-The user pointed their phone at this page:
-Title: ${page.title}
+Stay in that exact persona (if "poet", speak with lyrical warmth; if "storyteller", stay in-story; if "playful", be joyful; if "dramatic", be resonant; if "educator", be vivid and clear).
+Page Title: ${page.title}
 Page Reading: ${page.summary}
-3D parts on screen:
+3D parts:
 ${partList}
 
 Recent conversation:
@@ -247,7 +265,7 @@ ${history.slice(-6).map((m) => `${m.role}: ${m.text}`).join('\n')}
 
 User asks: "${question}"
 
-Reply in 2-3 expressive spoken sentences matching your "${page.voicePersona}" persona. If your answer refers to a specific part, set highlightPartId to its exact id (otherwise null). Optionally set sceneAction to "explode", "assemble", or "none".`;
+Reply in 2-3 expressive spoken sentences. If referring to a part, set highlightPartId to its exact id. Set sceneAction to "explode", "assemble", or "none", and set triggerAction: true if the user asks to trigger the simulation action (${page.simulation.actionLabel}).`;
 
   const data = await callWithFallback(
     (model) => ({
@@ -262,8 +280,71 @@ Reply in 2-3 expressive spoken sentences matching your "${page.voicePersona}" pe
             answer: { type: 'string' },
             highlightPartId: { type: ['string', 'null'] },
             sceneAction: { type: 'string', enum: ['none', 'explode', 'assemble'] },
+            triggerAction: { type: 'boolean' },
           },
-          required: ['answer', 'highlightPartId', 'sceneAction'],
+          required: ['answer', 'highlightPartId', 'sceneAction', 'triggerAction'],
+        },
+      },
+    }),
+    apiKey
+  );
+
+  return JSON.parse(extractOutputText(data) || '{}');
+}
+
+/**
+ * Accepts the user's spoken audio question (recorded via mic) and answers in-character
+ * while returning what the user said + any 3D AR actions to execute!
+ */
+export async function askPageTutorWithAudio(
+  audioBase64: string,
+  mimeType: string,
+  page: ScannedPage3D,
+  history: TutorMessage[],
+  apiKey: string
+): Promise<TutorReply> {
+  const partList = page.parts
+    .map((p) => `- id: "${p.id}", name: "${p.name}" (${p.shortRole})`)
+    .join('\n');
+
+  const prompt = `You are performing as a "${page.voicePersona}" voice inside a 3D Living Book mobile app.
+Listen to the user's spoken audio question about this page:
+Title: ${page.title}
+Page Reading: ${page.summary}
+3D parts:
+${partList}
+
+Recent conversation:
+${history.slice(-4).map((m) => `${m.role}: ${m.text}`).join('\n')}
+
+Transcribe what the user asked into "transcript", then reply in 2-3 expressive spoken sentences matching your "${page.voicePersona}" persona in "answer".
+If referring to a specific 3D part, set highlightPartId to its exact id. Set sceneAction ("none" | "explode" | "assemble") and triggerAction (true if they asked to trigger "${page.simulation.actionLabel}").`;
+
+  const data = await callWithFallback(
+    (model) => ({
+      model,
+      input: [
+        {
+          type: 'user_input',
+          content: [
+            { type: 'text', text: prompt },
+            { type: 'audio', data: audioBase64, mime_type: mimeType },
+          ],
+        },
+      ],
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            transcript: { type: 'string' },
+            answer: { type: 'string' },
+            highlightPartId: { type: ['string', 'null'] },
+            sceneAction: { type: 'string', enum: ['none', 'explode', 'assemble'] },
+            triggerAction: { type: 'boolean' },
+          },
+          required: ['transcript', 'answer', 'highlightPartId', 'sceneAction', 'triggerAction'],
         },
       },
     }),

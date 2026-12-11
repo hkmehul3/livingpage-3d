@@ -14,27 +14,38 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import * as Speech from 'expo-speech';
 import * as Haptics from 'expo-haptics';
 import {
+  Box,
   Camera,
   Eye,
   Flame,
   Gauge,
+  Image as ImageIcon,
   KeyRound,
   Layers,
+  Mic,
+  MicOff,
   RefreshCw,
   Send,
   Sparkles,
   Square,
+  Tag,
   Volume2,
   VolumeX,
   X,
   Zap,
 } from 'lucide-react-native';
-import { ScannedPage3D, TutorMessage } from './src/types';
-import { autoDetectPageTo3D, askPageTutor } from './src/services/geminiApi';
+import { ArVisualMode, ScannedPage3D, TutorMessage } from './src/types';
+import { autoDetectPageTo3D, askPageTutor, askPageTutorWithAudio } from './src/services/geminiApi';
 import { loadApiKey, saveApiKey } from './src/services/storage';
+import {
+  speakExpressive,
+  startMicRecording,
+  stopAllVoice,
+  stopMicRecording,
+} from './src/services/voiceEngine';
+import { usePageStabilityTrigger } from './src/hooks/usePageStabilityTrigger';
 import { Living3DView } from './src/components/Living3DView';
 
 export default function App() {
@@ -42,31 +53,34 @@ export default function App() {
   const cameraRef = useRef<CameraView>(null);
   const [cameraReady, setCameraReady] = useState(false);
 
-  // API key stored securely in iOS Keychain / Android Keystore
+  // API key (auto-loaded from .env or SecureStore)
   const [apiKey, setApiKey] = useState('');
   const [keyLoaded, setKeyLoaded] = useState(false);
   const [showKeyModal, setShowKeyModal] = useState(false);
   const [keyDraft, setKeyDraft] = useState('');
 
-  // Hands-free automatic recognition state
-  const [autoWatching, setAutoWatching] = useState(true);
-  const [statusHint, setStatusHint] = useState('Point at any book page…');
+  // Hands-free recognition state
+  const [isRecognizing, setIsRecognizing] = useState(false);
+  const [statusHint, setStatusHint] = useState('Hold steady over any book page…');
   const [scanError, setScanError] = useState<string | null>(null);
   const inFlightRef = useRef(false);
 
-  // Active 3D experience automatically lifted off the detected page
+  // Active 3D AR experience
   const [page3D, setPage3D] = useState<ScannedPage3D | null>(null);
+  const [visualMode, setVisualMode] = useState<ArVisualMode>('model3d');
   const [selectedPartId, setSelectedPartId] = useState<string | null>(null);
   const [exploded, setExploded] = useState(false);
   const [autoSpin, setAutoSpin] = useState(true);
   const [arDeskMode, setArDeskMode] = useState(true);
+  const [showLabels, setShowLabels] = useState(true);
   const [simSpeed, setSimSpeed] = useState(1.0);
   const [simIntensity, setSimIntensity] = useState(0.75);
   const [actionPulse, setActionPulse] = useState(0);
 
-  // Voice Tutor state
+  // Expressive Gemini 3.8 TTS + Voice Mic state
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
   const [messages, setMessages] = useState<TutorMessage[]>([]);
   const [question, setQuestion] = useState('');
   const [isAsking, setIsAsking] = useState(false);
@@ -78,132 +92,157 @@ export default function App() {
       setKeyLoaded(true);
     });
     return () => {
-      Speech.stop();
+      stopAllVoice();
     };
   }, []);
 
-  const stopVoice = useCallback(() => {
-    Speech.stop();
+  const stopVoice = useCallback(async () => {
+    await stopAllVoice();
     setIsSpeaking(false);
   }, []);
 
   const speak = useCallback(
-    async (text: string, rate = 0.94, pitch = 1.0) => {
+    async (text: string, page?: ScannedPage3D | null) => {
       if (!voiceEnabled || !text.trim()) return;
-      try {
-        await Speech.stop();
-      } catch {
-        // ignore if nothing was speaking
-      }
-      setIsSpeaking(true);
-      Speech.speak(text, {
-        language: 'en-US',
-        rate,
-        pitch,
-        volume: 1.0,
-        useApplicationAudioSession: false,
+      const target = page ?? page3D;
+      await speakExpressive({
+        text,
+        persona: target?.voicePersona || 'storyteller',
+        rate: target?.voiceRate ?? 0.92,
+        pitch: target?.voicePitch ?? 1.0,
+        apiKey,
         onStart: () => setIsSpeaking(true),
-        onDone: () => setIsSpeaking(false),
-        onStopped: () => setIsSpeaking(false),
-        onError: () => setIsSpeaking(false),
+        onEnd: () => setIsSpeaking(false),
       });
     },
-    [voiceEnabled]
+    [voiceEnabled, page3D, apiKey]
   );
 
-  // =========================================================================
-  // HANDS-FREE AUTOMATIC RECOGNITION LOOP (Zero tapping, zero shutter!)
-  // =========================================================================
-  useEffect(() => {
-    if (!permission?.granted || !cameraReady || !keyLoaded) return;
-    if (!apiKey.trim() || !autoWatching || page3D || showKeyModal) return;
+  const captureAndRecognize = useCallback(async () => {
+    if (inFlightRef.current || !cameraRef.current || !apiKey.trim()) return;
+    inFlightRef.current = true;
+    setIsRecognizing(true);
+    setScanError(null);
+    setStatusHint('Recognizing page…');
 
-    let cancelled = false;
+    try {
+      const frame = await cameraRef.current.takePictureAsync({
+        quality: 0.38,
+        base64: true,
+        shutterSound: false,
+      });
+      if (!frame?.base64 || !frame?.uri) return;
 
-    const tick = async () => {
-      if (cancelled || inFlightRef.current || !cameraRef.current) return;
-      inFlightRef.current = true;
-      setScanError(null);
-
-      try {
-        // Silent, fast frame capture — no shutter sound, no user action needed
-        const frame = await cameraRef.current.takePictureAsync({
-          quality: 0.35,
-          base64: true,
-          shutterSound: false,
-        });
-
-        if (cancelled || !frame?.base64 || !frame?.uri) return;
-
-        setStatusHint('Recognizing page…');
-        const res = await autoDetectPageTo3D(frame.base64, frame.uri, apiKey);
-        if (cancelled) return;
-
-        if (res.detected && res.page) {
-          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-          setPage3D(res.page);
-          setSelectedPartId(null);
-          setExploded(false);
-          setArDeskMode(true);
-          setMessages([{ id: `intro-${Date.now()}`, role: 'tutor', text: res.page.summary }]);
-          speak(res.page.summary, res.page.voiceRate, res.page.voicePitch);
-        } else {
-          setStatusHint(res.hint || 'Point at a book page & tap to scan');
-          // Stop looping so we never waste your free daily quota on empty frames
-          setAutoWatching(false);
-        }
-      } catch (err: any) {
-        if (!cancelled) {
-          setScanError(err?.message || 'Recognition paused — check API key or quota.');
-          setAutoWatching(false);
-        }
-      } finally {
-        inFlightRef.current = false;
+      const res = await autoDetectPageTo3D(frame.base64, frame.uri, apiKey);
+      if (res.detected && res.page) {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        setPage3D(res.page);
+        setVisualMode('model3d');
+        setSelectedPartId(null);
+        setExploded(false);
+        setArDeskMode(true);
+        setSimSpeed(1.0);
+        setSimIntensity(0.75);
+        setMessages([{ id: `intro-${Date.now()}`, role: 'tutor', text: res.page.summary }]);
+        speak(res.page.summary, res.page);
+      } else {
+        setStatusHint(res.hint || 'Move to a book page & hold steady');
       }
-    };
+    } catch (err: any) {
+      setScanError(err?.message || 'Recognition error — check API key or quota.');
+    } finally {
+      inFlightRef.current = false;
+      setIsRecognizing(false);
+    }
+  }, [apiKey, speak]);
 
-    // Auto-recognize ONCE after 2s of pointing at the page (uses only 1 API call per page!)
-    const initialTimer = setTimeout(tick, 2000);
+  // Hands-free accelerometer stability trigger (zero taps, zero wasted quota while still!)
+  const watchEnabled = Boolean(
+    permission?.granted && cameraReady && keyLoaded && apiKey.trim() && !page3D && !showKeyModal
+  );
+  const stability = usePageStabilityTrigger(watchEnabled, captureAndRecognize);
 
-    return () => {
-      cancelled = true;
-      clearTimeout(initialTimer);
-    };
-  }, [permission?.granted, cameraReady, keyLoaded, apiKey, autoWatching, page3D, showKeyModal, speak]);
+  const handleSelectPart = useCallback(
+    (partId: string) => {
+      if (!page3D) return;
+      Haptics.selectionAsync().catch(() => {});
+      setSelectedPartId(partId);
+      const part = page3D.parts.find((p) => p.id === partId);
+      if (!part) return;
+      const reply = `${part.name}: ${part.explanation}${part.funFact ? ` ${part.funFact}` : ''}`;
+      setMessages((prev) => [...prev, { id: `p-${Date.now()}`, role: 'tutor', text: reply, highlightPartId: partId }]);
+      speak(reply, page3D);
+    },
+    [page3D, speak]
+  );
 
-  const handleSelectPart = (partId: string) => {
-    if (!page3D) return;
-    Haptics.selectionAsync().catch(() => {});
-    setSelectedPartId(partId);
-    const part = page3D.parts.find((p) => p.id === partId);
-    if (!part) return;
-    const reply = `${part.name}: ${part.explanation}${part.funFact ? ` ${part.funFact}` : ''}`;
-    setMessages((prev) => [...prev, { id: `p-${Date.now()}`, role: 'tutor', text: reply, highlightPartId: partId }]);
-    speak(reply, page3D.voiceRate, page3D.voicePitch);
-  };
+  const applyTutorReply = useCallback(
+    (reply: { answer: string; highlightPartId: string | null; sceneAction: string; triggerAction?: boolean }) => {
+      if (reply.highlightPartId) setSelectedPartId(reply.highlightPartId);
+      if (reply.sceneAction === 'explode') setExploded(true);
+      if (reply.sceneAction === 'assemble') setExploded(false);
+      if (reply.triggerAction) {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
+        setActionPulse((c) => c + 1);
+      }
+      setMessages((prev) => [
+        ...prev,
+        { id: `t-${Date.now()}`, role: 'tutor', text: reply.answer, highlightPartId: reply.highlightPartId },
+      ]);
+      speak(reply.answer, page3D);
+    },
+    [page3D, speak]
+  );
 
   const handleAsk = async (raw?: string) => {
     const q = (raw ?? question).trim();
     if (!q || !page3D || isAsking) return;
     setQuestion('');
-    stopVoice();
+    await stopVoice();
     setMessages((prev) => [...prev, { id: `u-${Date.now()}`, role: 'user', text: q }]);
 
     setIsAsking(true);
     try {
       const reply = await askPageTutor(q, page3D, messages, apiKey);
-      if (reply.highlightPartId) setSelectedPartId(reply.highlightPartId);
-      if (reply.sceneAction === 'explode') setExploded(true);
-      if (reply.sceneAction === 'assemble') setExploded(false);
-      setMessages((prev) => [
-        ...prev,
-        { id: `t-${Date.now()}`, role: 'tutor', text: reply.answer, highlightPartId: reply.highlightPartId },
-      ]);
-      speak(reply.answer, page3D.voiceRate, page3D.voicePitch);
+      applyTutorReply(reply);
     } catch (err: any) {
       setMessages((prev) => [
         ...prev,
         { id: `err-${Date.now()}`, role: 'tutor', text: err?.message || 'Could not reach Gemini.' },
+      ]);
+    } finally {
+      setIsAsking(false);
+    }
+  };
+
+  // Tap Mic to interrupt the voice and speak a question out loud!
+  const handleToggleMic = async () => {
+    if (!page3D || isAsking) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+
+    if (!isRecording) {
+      const started = await startMicRecording();
+      if (started) {
+        setIsSpeaking(false);
+        setIsRecording(true);
+      }
+      return;
+    }
+
+    setIsRecording(false);
+    setIsAsking(true);
+    try {
+      const rec = await stopMicRecording();
+      if (!rec) return;
+      const reply = await askPageTutorWithAudio(rec.base64, rec.mimeType, page3D, messages, apiKey);
+      if (reply.transcript) {
+        setMessages((prev) => [...prev, { id: `u-${Date.now()}`, role: 'user', text: reply.transcript! }]);
+      }
+      applyTutorReply(reply);
+    } catch (err: any) {
+      setMessages((prev) => [
+        ...prev,
+        { id: `err-${Date.now()}`, role: 'tutor', text: err?.message || 'Could not understand audio.' },
       ]);
     } finally {
       setIsAsking(false);
@@ -216,16 +255,14 @@ export default function App() {
     await saveApiKey(trimmed);
     setShowKeyModal(false);
     setScanError(null);
-    if (trimmed) setAutoWatching(true);
   };
 
-  const handleScanNextPage = () => {
-    stopVoice();
+  const handleScanNextPage = async () => {
+    await stopVoice();
     setPage3D(null);
     setSelectedPartId(null);
     setScanError(null);
-    setStatusHint('Point at the next book page…');
-    setAutoWatching(true);
+    setStatusHint('Move to the next page & hold steady…');
   };
 
   if (!permission) return <View style={styles.container} />;
@@ -237,7 +274,7 @@ export default function App() {
         <Camera size={42} color="#38bdf8" />
         <Text style={styles.permTitle}>Point at any printed book</Text>
         <Text style={styles.permBody}>
-          LivingPage 3D automatically recognizes any page in front of your camera and lifts the drawing into 3D.
+          LivingPage 3D automatically recognizes any page when you hold steady, lifts an interactive 3D AR simulation off the paper, and reads it aloud in-character.
         </Text>
         <TouchableOpacity style={styles.primaryBtn} onPress={requestPermission}>
           <Text style={styles.primaryBtnText}>Allow Camera Access</Text>
@@ -253,7 +290,7 @@ export default function App() {
     >
       <StatusBar style="light" />
 
-      {/* Always-live unobscured rear camera */}
+      {/* Always-live rear camera */}
       {(!page3D || arDeskMode) && (
         <CameraView
           ref={cameraRef}
@@ -263,15 +300,17 @@ export default function App() {
         />
       )}
 
-      {/* Automatically lifted 3D interactive AR simulation floating right over the live camera */}
+      {/* Interactive 3D AR Simulation + Floating Part Labels */}
       {page3D && (
         <Living3DView
           page={page3D}
+          visualMode={visualMode}
           selectedPartId={selectedPartId}
           onTapPart={handleSelectPart}
           exploded={exploded}
           autoSpin={autoSpin}
           transparentBg={arDeskMode}
+          showLabels={showLabels}
           simSpeed={simSpeed}
           simIntensity={simIntensity}
           actionPulse={actionPulse}
@@ -319,14 +358,14 @@ export default function App() {
             >
               <KeyRound size={14} color={apiKey ? '#34d399' : '#f8fafc'} />
               <Text style={[styles.keyPillText, apiKey ? { color: '#34d399' } : null]}>
-                {apiKey ? 'Auto-Scan On' : 'Add API Key'}
+                {apiKey ? 'Hands-Free On' : 'Add API Key'}
               </Text>
             </TouchableOpacity>
           </>
         )}
       </SafeAreaView>
 
-      {/* Bottom HUD: Watching state (no shutter button!) */}
+      {/* Bottom Hands-Free Stability HUD (no shutter button!) */}
       {!page3D && (
         <View style={styles.watchHud}>
           {!apiKey ? (
@@ -337,36 +376,35 @@ export default function App() {
           ) : scanError ? (
             <View style={styles.errorCard}>
               <Text style={styles.errorText}>{scanError}</Text>
-              <TouchableOpacity onPress={() => setScanError(null)}>
+              <TouchableOpacity onPress={captureAndRecognize}>
                 <Text style={styles.retryLink}>Retry</Text>
               </TouchableOpacity>
             </View>
           ) : (
-            <TouchableOpacity
-              style={styles.watchPill}
-              onPress={() => {
-                setScanError(null);
-                setStatusHint('Recognizing page…');
-                setAutoWatching(true);
-              }}
-            >
-              {autoWatching ? (
+            <TouchableOpacity style={styles.watchPill} onPress={captureAndRecognize} disabled={isRecognizing}>
+              {isRecognizing || stability === 'settling' ? (
                 <ActivityIndicator size="small" color="#38bdf8" />
               ) : (
-                <RefreshCw size={15} color="#38bdf8" />
+                <Sparkles size={15} color="#38bdf8" />
               )}
               <Text style={styles.watchText}>
-                {autoWatching ? statusHint : `${statusHint} · Tap to re-check`}
+                {isRecognizing
+                  ? 'Recognizing page & building 3D…'
+                  : stability === 'moving'
+                  ? 'Aim at a book page…'
+                  : stability === 'settling'
+                  ? 'Hold steady…'
+                  : statusHint}
               </Text>
             </TouchableOpacity>
           )}
         </View>
       )}
 
-      {/* Bottom Interactive AR Simulation & Tutor Sheet */}
+      {/* Bottom Interactive AR Simulation & Voice Sheet */}
       {page3D && (
         <View style={styles.bottomSheet}>
-          {/* Live Simulation Controls: Subject-Specific Trigger + Speed + Intensity */}
+          {/* Live Simulation Controls */}
           <View style={styles.simRow}>
             <TouchableOpacity
               style={styles.actionTriggerBtn}
@@ -388,7 +426,7 @@ export default function App() {
             >
               <Gauge size={13} color="#38bdf8" />
               <Text style={styles.ctrlChipText}>
-                {page3D.simulation.speedLabel}: {simSpeed.toFixed(1)}x
+                {page3D.simulation.speedLabel} {simSpeed.toFixed(1)}x
               </Text>
             </TouchableOpacity>
 
@@ -401,12 +439,27 @@ export default function App() {
             >
               <Flame size={13} color="#fb923c" />
               <Text style={styles.ctrlChipText}>
-                {page3D.simulation.intensityLabel}: {Math.round(simIntensity * 100)}%
+                {page3D.simulation.intensityLabel} {Math.round(simIntensity * 100)}%
               </Text>
             </TouchableOpacity>
           </View>
 
-          <View style={styles.controlsRow}>
+          {/* AR Visual & Voice Controls */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.controlsRow}>
+            <TouchableOpacity
+              style={[styles.ctrlChip, visualMode === 'artpop' ? styles.ctrlChipActive : null]}
+              onPress={() => setVisualMode((m) => (m === 'model3d' ? 'artpop' : 'model3d'))}
+            >
+              {visualMode === 'model3d' ? (
+                <ImageIcon size={13} color="#e2e8f0" />
+              ) : (
+                <Box size={13} color="#fda4af" />
+              )}
+              <Text style={styles.ctrlChipText}>
+                {visualMode === 'model3d' ? 'Art Pop-Out' : '3D Model'}
+              </Text>
+            </TouchableOpacity>
+
             <TouchableOpacity
               style={[styles.ctrlChip, exploded ? styles.ctrlChipActive : null]}
               onPress={() => {
@@ -414,15 +467,23 @@ export default function App() {
                 setExploded((v) => !v);
               }}
             >
-              <Layers size={14} color={exploded ? '#fda4af' : '#e2e8f0'} />
+              <Layers size={13} color={exploded ? '#fda4af' : '#e2e8f0'} />
               <Text style={styles.ctrlChipText}>{exploded ? 'Assemble' : 'Explode'}</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.ctrlChip, showLabels ? styles.ctrlChipActive : null]}
+              onPress={() => setShowLabels((v) => !v)}
+            >
+              <Tag size={13} color={showLabels ? '#fda4af' : '#e2e8f0'} />
+              <Text style={styles.ctrlChipText}>Labels</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
               style={[styles.ctrlChip, arDeskMode ? styles.ctrlChipActive : null]}
               onPress={() => setArDeskMode((v) => !v)}
             >
-              <Eye size={14} color={arDeskMode ? '#fda4af' : '#e2e8f0'} />
+              <Eye size={13} color={arDeskMode ? '#fda4af' : '#e2e8f0'} />
               <Text style={styles.ctrlChipText}>{arDeskMode ? 'Desk AR' : 'Studio'}</Text>
             </TouchableOpacity>
 
@@ -430,13 +491,13 @@ export default function App() {
               style={[styles.ctrlChip, autoSpin ? styles.ctrlChipActive : null]}
               onPress={() => setAutoSpin((v) => !v)}
             >
-              <Sparkles size={14} color={autoSpin ? '#fda4af' : '#e2e8f0'} />
+              <Sparkles size={13} color={autoSpin ? '#fda4af' : '#e2e8f0'} />
               <Text style={styles.ctrlChipText}>Spin</Text>
             </TouchableOpacity>
 
             {isSpeaking ? (
               <TouchableOpacity style={styles.interruptChip} onPress={stopVoice}>
-                <Square size={12} color="#fda4af" />
+                <Square size={11} color="#fda4af" />
                 <Text style={styles.ctrlChipText}>Stop</Text>
               </TouchableOpacity>
             ) : (
@@ -445,62 +506,43 @@ export default function App() {
                 onPress={() => {
                   const latest = messages[messages.length - 1]?.text || page3D.summary;
                   setVoiceEnabled(true);
-                  Speech.speak(latest, {
-                    language: 'en-US',
-                    rate: page3D.voiceRate,
-                    pitch: page3D.voicePitch,
-                    volume: 1.0,
-                    useApplicationAudioSession: false,
-                    onStart: () => setIsSpeaking(true),
-                    onDone: () => setIsSpeaking(false),
-                    onStopped: () => setIsSpeaking(false),
-                    onError: () => setIsSpeaking(false),
-                  });
+                  speak(latest, page3D);
                 }}
               >
-                <Volume2 size={14} color="#38bdf8" />
+                <Volume2 size={13} color="#38bdf8" />
                 <Text style={styles.ctrlChipText}>Read Aloud</Text>
               </TouchableOpacity>
             )}
-          </View>
+          </ScrollView>
 
-          {page3D.parts.length > 0 && (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.partsScroll}
-            >
-              {page3D.parts.map((p) => {
-                const active = selectedPartId === p.id;
-                return (
-                  <TouchableOpacity
-                    key={p.id}
-                    style={[styles.partChip, active ? styles.partChipActive : null]}
-                    onPress={() => handleSelectPart(p.id)}
-                  >
-                    <Text style={styles.partChipText}>{p.name}</Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          )}
-
+          {/* Latest Recitation / Answer */}
           {messages.length > 0 && (
             <ScrollView style={styles.tutorBox} nestedScrollEnabled>
               <Text style={styles.tutorText}>{messages[messages.length - 1].text}</Text>
             </ScrollView>
           )}
 
+          {/* Talk-to-Interrupt Mic + Text Ask Bar */}
           <View style={styles.askRow}>
+            <TouchableOpacity
+              style={[styles.micBtn, isRecording ? styles.micBtnRecording : null]}
+              onPress={handleToggleMic}
+              disabled={isAsking}
+            >
+              {isRecording ? <MicOff size={18} color="#fff" /> : <Mic size={18} color="#fff" />}
+            </TouchableOpacity>
+
             <TextInput
               style={styles.askInput}
-              placeholder="Ask a question or say “explode it”…"
+              placeholder={isRecording ? 'Listening… tap mic to send' : 'Ask or tap mic to interrupt…'}
               placeholderTextColor="#94a3b8"
               value={question}
               onChangeText={setQuestion}
               onSubmitEditing={() => handleAsk()}
               returnKeyType="send"
+              editable={!isRecording}
             />
+
             <TouchableOpacity
               style={[styles.sendBtn, (!question.trim() || isAsking) ? { opacity: 0.45 } : null]}
               disabled={!question.trim() || isAsking}
@@ -527,11 +569,11 @@ export default function App() {
               </TouchableOpacity>
             </View>
             <Text style={styles.modalDesc}>
-              Saved securely in your device Keychain / Keystore. Once added, just point your camera at any book page — it recognizes and lifts it into 3D automatically.
+              Saved securely in your device Keychain / Keystore. Powers hands-free page recognition, 3D AR simulation, and expressive Gemini 3.8 TTS reading.
             </Text>
             <TextInput
               style={styles.keyInput}
-              placeholder="Paste AIza... key"
+              placeholder="Paste AIza... or AQ... key"
               placeholderTextColor="#64748b"
               secureTextEntry
               autoCapitalize="none"
@@ -540,7 +582,7 @@ export default function App() {
               onChangeText={setKeyDraft}
             />
             <TouchableOpacity style={styles.primaryBtn} onPress={handleSaveKey}>
-              <Text style={styles.primaryBtnText}>Start Auto-Recognition</Text>
+              <Text style={styles.primaryBtnText}>Save & Start</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -622,9 +664,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: 'rgba(11,15,24,0.82)',
+    backgroundColor: 'rgba(11,15,24,0.84)',
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.4)',
+    borderColor: 'rgba(56,189,248,0.45)',
     paddingHorizontal: 18,
     paddingVertical: 12,
     borderRadius: 99,
@@ -693,7 +735,7 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    backgroundColor: 'rgba(13,17,26,0.9)',
+    backgroundColor: 'rgba(13,17,26,0.92)',
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     borderTopWidth: 1,
@@ -701,9 +743,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 12,
     paddingBottom: Platform.OS === 'ios' ? 28 : 16,
-    gap: 10,
+    gap: 9,
   },
-  controlsRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   simRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   actionTriggerBtn: {
     flexDirection: 'row',
@@ -726,14 +767,15 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     borderRadius: 99,
   },
+  controlsRow: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingVertical: 2 },
   ctrlChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
     backgroundColor: 'rgba(255,255,255,0.07)',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.12)',
-    paddingHorizontal: 12,
+    paddingHorizontal: 11,
     paddingVertical: 7,
     borderRadius: 99,
   },
@@ -753,28 +795,25 @@ const styles = StyleSheet.create({
     borderRadius: 99,
   },
   ctrlChipText: { color: '#f8fafc', fontSize: 12, fontWeight: '600' },
-  partsScroll: { gap: 8, paddingVertical: 2 },
-  partChip: {
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.12)',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 99,
-  },
-  partChipActive: {
-    backgroundColor: 'rgba(56,189,248,0.22)',
-    borderColor: '#38bdf8',
-  },
-  partChipText: { color: '#e2e8f0', fontSize: 12, fontWeight: '600' },
   tutorBox: {
     backgroundColor: 'rgba(255,255,255,0.05)',
     borderRadius: 12,
     padding: 11,
-    maxHeight: 110,
+    maxHeight: 105,
   },
   tutorText: { color: '#e2e8f0', fontSize: 13, lineHeight: 19 },
   askRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  micBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: '#0ea5e9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  micBtnRecording: {
+    backgroundColor: '#e11d48',
+  },
   askInput: {
     flex: 1,
     backgroundColor: 'rgba(255,255,255,0.08)',

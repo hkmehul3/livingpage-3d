@@ -1,0 +1,236 @@
+import { Audio } from 'expo-av';
+import { File, Paths } from 'expo-file-system';
+import * as Speech from 'expo-speech';
+import { VoicePersona } from '../types';
+
+const INTERACTIONS_BETA_URL = 'https://generativelanguage.googleapis.com/v1beta/interactions';
+const TTS_MODELS = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
+
+const PERSONA_VOICE_MAP: Record<VoicePersona, { voice: string; style: string }> = {
+  poet: {
+    voice: 'Charon',
+    style: 'soulful poet reciting verse with unhurried lyrical cadence, gentle pauses, and deep warmth',
+  },
+  storyteller: {
+    voice: 'Aoede',
+    style: 'captivating audiobook narrator reading aloud with vivid emotion, warmth, and dramatic pacing',
+  },
+  playful: {
+    voice: 'Puck',
+    style: 'bright, playful, joyful storyteller full of wonder and delight',
+  },
+  dramatic: {
+    voice: 'Fenrir',
+    style: 'resonant, commanding dramatic orator with gravitas and measured pauses',
+  },
+  educator: {
+    voice: 'Kore',
+    style: 'enthusiastic, crystal-clear science guide bringing an interactive 3D discovery to life',
+  },
+};
+
+let activeSound: Audio.Sound | null = null;
+let activeRecording: Audio.Recording | null = null;
+let speakGeneration = 0;
+
+function extractAudioBase64(interaction: any): string | null {
+  if (interaction?.output_audio?.data) return interaction.output_audio.data;
+  const steps = Array.isArray(interaction?.steps) ? interaction.steps : [];
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const step = steps[i];
+    if (step?.type === 'model_output' && Array.isArray(step.content)) {
+      for (let j = step.content.length - 1; j >= 0; j--) {
+        const c = step.content[j];
+        if (c?.type === 'audio' && typeof c.data === 'string') {
+          return c.data;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+export async function configurePlaybackAudio() {
+  try {
+    await Audio.setAudioModeAsync({
+      allowsRecordingIOS: false,
+      playsInSilentModeIOS: true,
+      staysActiveInBackground: false,
+      shouldDuckAndroid: true,
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export async function stopAllVoice(): Promise<void> {
+  speakGeneration++;
+  try {
+    await Speech.stop();
+  } catch {
+    // ignore
+  }
+  if (activeSound) {
+    const sound = activeSound;
+    activeSound = null;
+    try {
+      await sound.stopAsync();
+      await sound.unloadAsync();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+/**
+ * Speaks text using expressive Gemini 3.8 TTS (poet/storyteller/guide persona),
+ * playing through expo-av (works even when iPhone Silent Switch is ON!).
+ * Automatically falls back to native OS speech if TTS hits a rate limit or network error.
+ */
+export async function speakExpressive(params: {
+  text: string;
+  persona: VoicePersona;
+  rate: number;
+  pitch: number;
+  apiKey: string;
+  onStart: () => void;
+  onEnd: () => void;
+}): Promise<void> {
+  const { text, persona, rate, pitch, apiKey, onStart, onEnd } = params;
+  if (!text.trim()) return;
+
+  await stopAllVoice();
+  const myGen = speakGeneration;
+  onStart();
+
+  // Try Gemini 3.8 TTS first when API key is available
+  if (apiKey.trim()) {
+    const voiceSpec = PERSONA_VOICE_MAP[persona] || PERSONA_VOICE_MAP.storyteller;
+
+    for (const model of TTS_MODELS) {
+      if (myGen !== speakGeneration) return;
+      try {
+        const res = await fetch(INTERACTIONS_BETA_URL, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey.trim(),
+          },
+          body: JSON.stringify({
+            model,
+            input: [
+              {
+                type: 'user_input',
+                content: [
+                  {
+                    type: 'text',
+                    text: text.slice(0, 1200),
+                    annotations: [
+                      {
+                        type: 'speech_metadata',
+                        style: voiceSpec.style,
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+            response_format: { type: 'audio' },
+            generation_config: {
+              speech_config: [{ voice: voiceSpec.voice }],
+            },
+          }),
+        });
+
+        if (!res.ok) {
+          if (res.status === 429 || res.status === 503) continue;
+          break;
+        }
+
+        const data = await res.json();
+        const audioBase64 = extractAudioBase64(data);
+        if (!audioBase64 || myGen !== speakGeneration) break;
+
+        await configurePlaybackAudio();
+        const outFile = new File(Paths.cache, `lp_tts_${myGen}.wav`);
+        outFile.write(audioBase64, { encoding: 'base64' });
+        const fileUri = outFile.uri;
+
+        if (myGen !== speakGeneration) return;
+
+        const { sound } = await Audio.Sound.createAsync(
+          { uri: fileUri },
+          { shouldPlay: true, volume: 1.0 }
+        );
+        activeSound = sound;
+
+        sound.setOnPlaybackStatusUpdate((status) => {
+          if (status.isLoaded && status.didJustFinish) {
+            if (activeSound === sound) activeSound = null;
+            sound.unloadAsync().catch(() => {});
+            onEnd();
+          }
+        });
+        return;
+      } catch {
+        // try next TTS model or fall back to OS speech
+      }
+    }
+  }
+
+  // Graceful fallback to native OS TTS if Gemini TTS is unavailable/rate-limited
+  if (myGen !== speakGeneration) return;
+  Speech.speak(text, {
+    language: 'en-US',
+    rate,
+    pitch,
+    volume: 1.0,
+    useApplicationAudioSession: false,
+    onDone: onEnd,
+    onStopped: onEnd,
+    onError: onEnd,
+  });
+}
+
+/**
+ * Starts recording the user's spoken question (immediately interrupts any playing voice!).
+ */
+export async function startMicRecording(): Promise<boolean> {
+  await stopAllVoice();
+  const perm = await Audio.requestPermissionsAsync();
+  if (!perm.granted) return false;
+
+  await Audio.setAudioModeAsync({
+    allowsRecordingIOS: true,
+    playsInSilentModeIOS: true,
+    shouldDuckAndroid: true,
+  });
+
+  const { recording } = await Audio.Recording.createAsync(
+    Audio.RecordingOptionsPresets.HIGH_QUALITY
+  );
+  activeRecording = recording;
+  return true;
+}
+
+/**
+ * Stops recording and returns base64 audio (m4a) ready to send directly to Gemini!
+ */
+export async function stopMicRecording(): Promise<{ base64: string; mimeType: string } | null> {
+  if (!activeRecording) return null;
+  const rec = activeRecording;
+  activeRecording = null;
+
+  try {
+    await rec.stopAndUnloadAsync();
+    await configurePlaybackAudio();
+    const uri = rec.getURI();
+    if (!uri) return null;
+    const recFile = new File(uri);
+    const base64 = await recFile.base64();
+    return { base64, mimeType: 'audio/mp4' };
+  } catch {
+    await configurePlaybackAudio();
+    return null;
+  }
+}

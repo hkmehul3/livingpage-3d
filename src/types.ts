@@ -1,7 +1,20 @@
-export type PrimitiveType = 'sphere' | 'box' | 'cylinder' | 'cone' | 'torus' | 'capsule';
+export type PrimitiveType =
+  | 'sphere'
+  | 'box'
+  | 'cylinder'
+  | 'cone'
+  | 'torus'
+  | 'capsule'
+  | 'tube'
+  | 'ring'
+  | 'octahedron'
+  | 'dodecahedron';
+
 export type PartAnimation = 'none' | 'pulse' | 'float' | 'spin' | 'orbit' | 'bob';
 export type ParticleStyle = 'rise' | 'burst' | 'flow' | 'orbit' | 'sparkle';
 export type SceneAction = 'none' | 'explode' | 'assemble';
+export type VoicePersona = 'poet' | 'storyteller' | 'educator' | 'dramatic' | 'playful';
+export type ArVisualMode = 'model3d' | 'artpop';
 
 export interface BlueprintShape {
   type: PrimitiveType;
@@ -14,6 +27,9 @@ export interface BlueprintShape {
   roughness?: number;
   metalness?: number;
   opacity?: number;
+  /** Used when type === 'tube' for smooth organic curves (vines, vessels, rivers, rings, tails) */
+  points?: [number, number, number][];
+  radius?: number;
 }
 
 export interface GeneratedPart {
@@ -35,8 +51,6 @@ export interface SimulationConfig {
   particleColor: string;
 }
 
-export type VoicePersona = 'poet' | 'storyteller' | 'educator' | 'dramatic' | 'playful';
-
 export interface ScannedPage3D {
   title: string;
   subtitle: string;
@@ -50,6 +64,14 @@ export interface ScannedPage3D {
   parts: GeneratedPart[];
   suggestedQuestions: string[];
   photoUri: string;
+}
+
+export interface ProjectedLabel {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  visible: boolean;
 }
 
 export interface TutorMessage {
