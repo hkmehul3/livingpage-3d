@@ -1,4 +1,12 @@
-import { Audio } from 'expo-av';
+import {
+  AudioModule,
+  AudioPlayer,
+  AudioRecorder,
+  createAudioPlayer,
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+} from 'expo-audio';
 import { File, Paths } from 'expo-file-system';
 import * as Speech from 'expo-speech';
 import { VoicePersona } from '../types';
@@ -29,8 +37,8 @@ const PERSONA_VOICE_MAP: Record<VoicePersona, { voice: string; style: string }> 
   },
 };
 
-let activeSound: Audio.Sound | null = null;
-let activeRecording: Audio.Recording | null = null;
+let activePlayer: AudioPlayer | null = null;
+let activeRecorder: AudioRecorder | null = null;
 let speakGeneration = 0;
 
 function extractAudioBase64(interaction: any): string | null {
@@ -52,11 +60,9 @@ function extractAudioBase64(interaction: any): string | null {
 
 export async function configurePlaybackAudio() {
   try {
-    await Audio.setAudioModeAsync({
-      allowsRecordingIOS: false,
-      playsInSilentModeIOS: true,
-      staysActiveInBackground: false,
-      shouldDuckAndroid: true,
+    await setAudioModeAsync({
+      allowsRecording: false,
+      playsInSilentMode: true,
     });
   } catch {
     // ignore
@@ -70,12 +76,12 @@ export async function stopAllVoice(): Promise<void> {
   } catch {
     // ignore
   }
-  if (activeSound) {
-    const sound = activeSound;
-    activeSound = null;
+  if (activePlayer) {
+    const player = activePlayer;
+    activePlayer = null;
     try {
-      await sound.stopAsync();
-      await sound.unloadAsync();
+      player.pause();
+      player.remove();
     } catch {
       // ignore
     }
@@ -84,8 +90,8 @@ export async function stopAllVoice(): Promise<void> {
 
 /**
  * Speaks text using expressive Gemini 3.8 TTS (poet/storyteller/guide persona),
- * playing through expo-av (works even when iPhone Silent Switch is ON!).
- * Automatically falls back to native OS speech if TTS hits a rate limit or network error.
+ * playing through Expo SDK 58's native `expo-audio` (works even when iPhone Silent Switch is ON).
+ * Automatically falls back to OS speech if TTS hits a rate limit or network error.
  */
 export async function speakExpressive(params: {
   text: string;
@@ -103,7 +109,6 @@ export async function speakExpressive(params: {
   const myGen = speakGeneration;
   onStart();
 
-  // Try Gemini 3.8 TTS first when API key is available
   if (apiKey.trim()) {
     const voiceSpec = PERSONA_VOICE_MAP[persona] || PERSONA_VOICE_MAP.storyteller;
 
@@ -154,23 +159,27 @@ export async function speakExpressive(params: {
         await configurePlaybackAudio();
         const outFile = new File(Paths.cache, `lp_tts_${myGen}.wav`);
         outFile.write(audioBase64, { encoding: 'base64' });
-        const fileUri = outFile.uri;
 
         if (myGen !== speakGeneration) return;
 
-        const { sound } = await Audio.Sound.createAsync(
-          { uri: fileUri },
-          { shouldPlay: true, volume: 1.0 }
-        );
-        activeSound = sound;
+        const player = createAudioPlayer({ uri: outFile.uri });
+        player.volume = 1.0;
+        activePlayer = player;
 
-        sound.setOnPlaybackStatusUpdate((status) => {
-          if (status.isLoaded && status.didJustFinish) {
-            if (activeSound === sound) activeSound = null;
-            sound.unloadAsync().catch(() => {});
+        const sub = player.addListener('playbackStatusUpdate', (status) => {
+          if (status.didJustFinish) {
+            sub.remove();
+            if (activePlayer === player) activePlayer = null;
+            try {
+              player.remove();
+            } catch {
+              // ignore
+            }
             onEnd();
           }
         });
+
+        player.play();
         return;
       } catch {
         // try next TTS model or fall back to OS speech
@@ -197,19 +206,18 @@ export async function speakExpressive(params: {
  */
 export async function startMicRecording(): Promise<boolean> {
   await stopAllVoice();
-  const perm = await Audio.requestPermissionsAsync();
+  const perm = await requestRecordingPermissionsAsync();
   if (!perm.granted) return false;
 
-  await Audio.setAudioModeAsync({
-    allowsRecordingIOS: true,
-    playsInSilentModeIOS: true,
-    shouldDuckAndroid: true,
+  await setAudioModeAsync({
+    allowsRecording: true,
+    playsInSilentMode: true,
   });
 
-  const { recording } = await Audio.Recording.createAsync(
-    Audio.RecordingOptionsPresets.HIGH_QUALITY
-  );
-  activeRecording = recording;
+  const recorder = new AudioModule.AudioRecorder(RecordingPresets.HIGH_QUALITY);
+  await recorder.prepareToRecordAsync();
+  recorder.record();
+  activeRecorder = recorder;
   return true;
 }
 
@@ -217,14 +225,14 @@ export async function startMicRecording(): Promise<boolean> {
  * Stops recording and returns base64 audio (m4a) ready to send directly to Gemini!
  */
 export async function stopMicRecording(): Promise<{ base64: string; mimeType: string } | null> {
-  if (!activeRecording) return null;
-  const rec = activeRecording;
-  activeRecording = null;
+  if (!activeRecorder) return null;
+  const rec = activeRecorder;
+  activeRecorder = null;
 
   try {
-    await rec.stopAndUnloadAsync();
+    await rec.stop();
     await configurePlaybackAudio();
-    const uri = rec.getURI();
+    const uri = rec.uri;
     if (!uri) return null;
     const recFile = new File(uri);
     const base64 = await recFile.base64();

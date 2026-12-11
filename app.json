@@ -33,7 +33,8 @@
         {
           "photosPermission": "Allow LivingPage 3D to scan book page photos from your library."
         }
-      ]
+      ],
+      "expo-audio"
     ]
   }
 }
