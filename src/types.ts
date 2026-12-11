@@ -55,6 +55,7 @@ export interface ScannedPage3D {
   title: string;
   subtitle: string;
   mode: 'educational' | 'story';
+  preferredVisual: ArVisualMode;
   voicePersona: VoicePersona;
   voiceRate: number;
   voicePitch: number;

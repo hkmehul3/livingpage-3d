@@ -26,17 +26,17 @@ function clamp(v: number, min: number, max: number) {
 function createGeometry(sh: BlueprintShape): THREE.BufferGeometry {
   switch (sh.type) {
     case 'box':
-      return new THREE.BoxGeometry(1, 1, 1);
+      return new THREE.BoxGeometry(1, 1, 1, 2, 2, 2);
     case 'cylinder':
-      return new THREE.CylinderGeometry(0.5, 0.5, 1, 26);
+      return new THREE.CylinderGeometry(0.5, 0.5, 1, 36);
     case 'cone':
-      return new THREE.ConeGeometry(0.5, 1, 26);
+      return new THREE.ConeGeometry(0.5, 1, 36);
     case 'torus':
-      return new THREE.TorusGeometry(0.5, 0.16, 16, 40);
+      return new THREE.TorusGeometry(0.5, 0.15, 22, 56);
     case 'capsule':
-      return new THREE.CapsuleGeometry(0.32, 0.55, 10, 18);
+      return new THREE.CapsuleGeometry(0.32, 0.55, 16, 28);
     case 'ring':
-      return new THREE.RingGeometry(0.35, 0.55, 40);
+      return new THREE.RingGeometry(0.34, 0.54, 56);
     case 'octahedron':
       return new THREE.OctahedronGeometry(0.5, 0);
     case 'dodecahedron':
@@ -53,11 +53,11 @@ function createGeometry(sh: BlueprintShape): THREE.BufferGeometry {
         (p) => new THREE.Vector3(clamp(p[0], -2.5, 2.5), clamp(p[1], -2.5, 2.5), clamp(p[2], -2.5, 2.5))
       );
       const curve = new THREE.CatmullRomCurve3(vecs);
-      return new THREE.TubeGeometry(curve, 32, clamp(sh.radius ?? 0.09, 0.03, 0.35), 14, false);
+      return new THREE.TubeGeometry(curve, 44, clamp(sh.radius ?? 0.085, 0.03, 0.32), 18, false);
     }
     case 'sphere':
     default:
-      return new THREE.SphereGeometry(0.5, 28, 22);
+      return new THREE.SphereGeometry(0.5, 36, 28);
   }
 }
 
@@ -78,12 +78,19 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
   const rafRef = useRef<number>(0);
   const viewSizeRef = useRef({ width: 390, height: 844 });
 
-  // Multi-touch AR transform state (1-finger rotate, 2-finger pinch scale & pan reposition!)
-  const rotationRef = useRef({ x: 0.22, y: 0.35 });
+  // Multi-touch AR transform state
+  const rotationRef = useRef({ x: 0.18, y: 0.35 });
   const dragStartRef = useRef({ x: 0, y: 0 });
   const userScaleRef = useRef(1.0);
   const panOffsetRef = useRef({ x: 0, y: 0 });
-  const pinchStartRef = useRef<{ dist: number; scale: number; midX: number; midY: number; panX: number; panY: number } | null>(null);
+  const pinchStartRef = useRef<{
+    dist: number;
+    scale: number;
+    midX: number;
+    midY: number;
+    panX: number;
+    panY: number;
+  } | null>(null);
 
   const wobbleRef = useRef(0);
   const burstEnergyRef = useRef(0);
@@ -116,7 +123,7 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
   useEffect(() => {
     if (actionPulse > 0) {
       burstEnergyRef.current = 1.0;
-      wobbleRef.current = 1.0;
+      wobbleRef.current = 0.85;
     }
   }, [actionPulse]);
 
@@ -132,7 +139,7 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
     const hits = raycaster.intersectObjects(root.children, true);
     const partHit = hits.find((h) => h.object.userData?.partId);
     if (partHit) {
-      wobbleRef.current = 0.75;
+      wobbleRef.current = 0.7;
       stateRef.current.onTapPart(partHit.object.userData.partId as string);
     }
   };
@@ -176,7 +183,7 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
             } else if (pinchStartRef.current.dist > 10) {
               userScaleRef.current = clamp(
                 pinchStartRef.current.scale * (dist / pinchStartRef.current.dist),
-                0.45,
+                0.5,
                 2.2
               );
               panOffsetRef.current.x = clamp(
@@ -192,7 +199,7 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
             }
           } else if (touches.length === 1) {
             rotationRef.current.y = dragStartRef.current.y + gs.dx * 0.011;
-            rotationRef.current.x = clamp(dragStartRef.current.x + gs.dy * 0.008, -0.85, 1.15);
+            rotationRef.current.x = clamp(dragStartRef.current.x + gs.dy * 0.008, -0.8, 1.1);
           }
         },
         onPanResponderRelease: (evt, gs) => {
@@ -220,43 +227,83 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
 
   const handleContextCreate = async (gl: ExpoWebGLRenderingContext) => {
     const { drawingBufferWidth: width, drawingBufferHeight: height } = gl;
-    const renderer = new Renderer({ gl, alpha: true });
+    const renderer = new Renderer({ gl, alpha: true, antialias: true });
     renderer.setSize(width, height);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.18;
     renderer.setClearColor(0x000000, 0);
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(45, width / Math.max(1, height), 0.1, 100);
-    camera.position.set(0, 1.85, 4.4);
-    camera.lookAt(0, 1.15, 0);
+    const camera = new THREE.PerspectiveCamera(42, width / Math.max(1, height), 0.1, 100);
+    camera.position.set(0, 1.8, 4.35);
+    camera.lookAt(0, 1.18, 0);
     cameraRef.current = camera;
 
-    scene.add(new THREE.AmbientLight(0xffffff, 0.92));
-    const keyLight = new THREE.DirectionalLight(0xfff7ed, 2.0);
-    keyLight.position.set(3.5, 6, 4.5);
+    // Crisp 3-Point + Hemisphere Studio Lighting (bright, clean, zero muddy shadows!)
+    const hemi = new THREE.HemisphereLight(0xf8fafc, 0x334155, 1.15);
+    scene.add(hemi);
+
+    const keyLight = new THREE.DirectionalLight(0xfffaf0, 1.65);
+    keyLight.position.set(4, 7, 5);
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x93c5fd, 1.2);
-    rimLight.position.set(-4, 3, -3);
+    const fillLight = new THREE.DirectionalLight(0xbae6fd, 0.95);
+    fillLight.position.set(-4.5, 3.5, 2.5);
+    scene.add(fillLight);
+
+    const rimLight = new THREE.DirectionalLight(0xfde68a, 0.85);
+    rimLight.position.set(0, 4, -5);
     scene.add(rimLight);
+
+    const accentColor = new THREE.Color(page.accentColor || '#38bdf8');
+    const underGlow = new THREE.PointLight(accentColor, 1.2, 6);
+    underGlow.position.set(0, 0.35, 0);
+    scene.add(underGlow);
 
     const pivot = new THREE.Group();
     scene.add(pivot);
 
-    // Glowing AR anchor ring
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(1.02, 1.11, 56),
+    // Sleek layered glowing AR pedestal rings + subtle contact shadow disc
+    const pedestal = new THREE.Group();
+    const shadowDisc = new THREE.Mesh(
+      new THREE.CircleGeometry(1.05, 48),
       new THREE.MeshBasicMaterial({
-        color: new THREE.Color(page.accentColor || '#38bdf8'),
+        color: 0x000000,
         transparent: true,
-        opacity: 0.68,
+        opacity: 0.28,
         side: THREE.DoubleSide,
       })
     );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.02;
-    pivot.add(ring);
+    shadowDisc.rotation.x = -Math.PI / 2;
+    shadowDisc.position.y = 0.01;
 
-    // 1. GENERATED 3D MODEL GROUP
+    const outerRing = new THREE.Mesh(
+      new THREE.RingGeometry(1.06, 1.11, 64),
+      new THREE.MeshBasicMaterial({
+        color: accentColor,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+      })
+    );
+    outerRing.rotation.x = -Math.PI / 2;
+    outerRing.position.y = 0.02;
+
+    const innerRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.76, 0.78, 64),
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.25,
+        side: THREE.DoubleSide,
+      })
+    );
+    innerRing.rotation.x = -Math.PI / 2;
+    innerRing.position.y = 0.022;
+    pedestal.add(shadowDisc, outerRing, innerRing);
+    pivot.add(pedestal);
+
+    // 1. GENERATED 3D MODEL GROUP (using crisp MeshPhongMaterial for vivid, glossy specular highlights!)
     const modelRoot = new THREE.Group();
     modelRootRef.current = modelRoot;
     const partsMap = new Map<string, THREE.Group>();
@@ -275,13 +322,14 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
         group.userData.partId = part.id;
         (part.shapes || []).forEach((sh) => {
           const geo = createGeometry(sh);
-          const opacity = clamp(sh.opacity ?? 1, 0.18, 1);
-          const mat = new THREE.MeshStandardMaterial({
-            color: new THREE.Color(sh.color || page.accentColor || '#38bdf8'),
-            roughness: clamp(sh.roughness ?? 0.38, 0.05, 1),
-            metalness: clamp(sh.metalness ?? 0.14, 0, 1),
-            emissive: sh.emissive ? new THREE.Color(sh.emissive) : new THREE.Color(0x000000),
-            emissiveIntensity: sh.emissive ? clamp(sh.emissiveIntensity ?? 0.9, 0, 2.5) : 0,
+          const opacity = clamp(sh.opacity ?? 1, 0.2, 1);
+          const baseColor = new THREE.Color(sh.color || page.accentColor || '#38bdf8');
+          const mat = new THREE.MeshPhongMaterial({
+            color: baseColor,
+            specular: new THREE.Color(0xffffff),
+            shininess: sh.roughness !== undefined ? clamp((1 - sh.roughness) * 110, 18, 120) : 72,
+            emissive: sh.emissive ? new THREE.Color(sh.emissive) : baseColor.clone().multiplyScalar(0.08),
+            emissiveIntensity: sh.emissive ? clamp(sh.emissiveIntensity ?? 0.85, 0, 2.2) : 0.35,
             transparent: opacity < 0.99,
             opacity,
             side: THREE.DoubleSide,
@@ -318,7 +366,11 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
           group,
           part,
           basePos: group.position.clone(),
-          explodeVec: new THREE.Vector3(clamp(ex[0], -1.5, 1.5), clamp(ex[1], -1, 1.5), clamp(ex[2], -1.5, 1.5)),
+          explodeVec: new THREE.Vector3(
+            clamp(ex[0], -1.5, 1.5),
+            clamp(ex[1], -1, 1.5),
+            clamp(ex[2], -1.5, 1.5)
+          ),
           localCenter,
         });
       });
@@ -328,34 +380,38 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
         const size = new THREE.Vector3();
         box.getSize(size);
         const maxDim = Math.max(size.x, size.y, size.z, 0.5);
-        modelRoot.scale.setScalar(clamp(2.05 / maxDim, 0.45, 1.65));
+        modelRoot.scale.setScalar(clamp(2.15 / maxDim, 0.5, 1.7));
         const scaledBox = new THREE.Box3().setFromObject(modelRoot);
         const center = new THREE.Vector3();
         scaledBox.getCenter(center);
         modelRoot.position.x -= center.x;
         modelRoot.position.z -= center.z;
-        modelRoot.position.y += 0.34 - scaledBox.min.y;
+        modelRoot.position.y += 0.36 - scaledBox.min.y;
       }
     }
     pivot.add(modelRoot);
 
-    // 2. FLOATING BOOK-ART HOLOGRAPHIC POP-OUT CARD (textured with actual photographed page!)
+    // 2. CRISP HOLOGRAPHIC BOOK-ART POP-OUT DIORAMA (actual scanned artwork floating in 3D!)
     const artPopGroup = new THREE.Group();
-    const cardFrame = new THREE.Mesh(
-      new THREE.BoxGeometry(1.75, 2.2, 0.08),
-      new THREE.MeshStandardMaterial({
-        color: 0x111827,
-        roughness: 0.35,
-        metalness: 0.35,
-        emissive: new THREE.Color(page.accentColor || '#38bdf8'),
-        emissiveIntensity: 0.22,
+    const glassBacking = new THREE.Mesh(
+      new THREE.BoxGeometry(1.78, 2.26, 0.07),
+      new THREE.MeshPhongMaterial({
+        color: 0x0f172a,
+        specular: 0xffffff,
+        shininess: 100,
+        emissive: accentColor,
+        emissiveIntensity: 0.18,
       })
     );
+    const borderGlow = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(1.81, 2.29, 0.085)),
+      new THREE.LineBasicMaterial({ color: accentColor, transparent: true, opacity: 0.85 })
+    );
     const artPlaneMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
-    const artPlane = new THREE.Mesh(new THREE.PlaneGeometry(1.64, 2.08), artPlaneMat);
-    artPlane.position.z = 0.045;
-    artPopGroup.add(cardFrame, artPlane);
-    artPopGroup.position.y = 1.35;
+    const artPlane = new THREE.Mesh(new THREE.PlaneGeometry(1.68, 2.16), artPlaneMat);
+    artPlane.position.z = 0.042;
+    artPopGroup.add(glassBacking, borderGlow, artPlane);
+    artPopGroup.position.y = 1.38;
     artPopGroup.visible = false;
     pivot.add(artPopGroup);
 
@@ -363,6 +419,8 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
       try {
         const loader = new TextureLoader();
         loader.load(page.photoUri, (tex) => {
+          tex.minFilter = THREE.LinearFilter;
+          tex.magFilter = THREE.LinearFilter;
           artPlaneMat.map = tex;
           artPlaneMat.needsUpdate = true;
         });
@@ -371,16 +429,14 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
       }
     }
 
-    // 3. LIVE 3D PARTICLE SIMULATION SYSTEM
-    const particleCount = 38;
-    const pGeo = new THREE.SphereGeometry(0.045, 8, 8);
+    // 3. CRISP LUMINOUS PARTICLE SIMULATION
+    const particleCount = 36;
+    const pGeo = new THREE.OctahedronGeometry(0.042, 1);
     const pColor = new THREE.Color(page.simulation?.particleColor || page.accentColor || '#38bdf8');
-    const pMat = new THREE.MeshStandardMaterial({
+    const pMat = new THREE.MeshBasicMaterial({
       color: pColor,
-      emissive: pColor,
-      emissiveIntensity: 1.4,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.88,
     });
     const particles: { mesh: THREE.Mesh; phase: number; angle: number; radius: number; speed: number }[] = [];
     for (let i = 0; i < particleCount; i++) {
@@ -390,14 +446,14 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
         mesh: m,
         phase: i / particleCount,
         angle: (i * 2.39996) % (Math.PI * 2),
-        radius: 0.38 + (i % 7) * 0.16,
+        radius: 0.42 + (i % 7) * 0.16,
         speed: 0.65 + (i % 5) * 0.18,
       });
     }
 
     const targetY = modelRoot.position.y;
     const baseScale = modelRoot.scale.x;
-    modelRoot.position.y = 0.05;
+    modelRoot.position.y = 0.06;
     modelRoot.scale.setScalar(0.05);
 
     let rise = 0;
@@ -417,35 +473,34 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
       const st = stateRef.current;
 
       burstEnergyRef.current = Math.max(0, burstEnergyRef.current - dt * 0.85);
-      wobbleRef.current = Math.max(0, wobbleRef.current - dt * 1.9);
+      wobbleRef.current = Math.max(0, wobbleRef.current - dt * 2.0);
 
       const effectiveSpeed = st.simSpeed * (1 + burstEnergyRef.current * 2.2);
       const effectiveIntensity = clamp(st.simIntensity + burstEnergyRef.current * 0.75, 0.05, 1.8);
       simTime += dt * effectiveSpeed;
 
-      renderer.setClearColor(st.transparentBg ? 0x000000 : 0x090d16, st.transparentBg ? 0 : 1);
+      renderer.setClearColor(st.transparentBg ? 0x000000 : 0x080c14, st.transparentBg ? 0 : 1);
 
       modelRoot.visible = st.visualMode === 'model3d';
       artPopGroup.visible = st.visualMode === 'artpop';
-
       pivot.position.set(panOffsetRef.current.x, panOffsetRef.current.y, 0);
 
       if (rise < 1) {
-        rise = Math.min(1, rise + dt * 1.25);
+        rise = Math.min(1, rise + dt * 1.3);
         const ease = 1 - Math.pow(1 - rise, 3);
-        modelRoot.position.y = 0.05 + (targetY - 0.05) * ease;
+        modelRoot.position.y = 0.06 + (targetY - 0.06) * ease;
         modelRoot.scale.setScalar((0.05 + (baseScale - 0.05) * ease) * userScaleRef.current);
       } else {
-        const wobble = Math.sin(simTime * 16) * wobbleRef.current * 0.08;
-        modelRoot.position.y = targetY + Math.sin(simTime * 1.4) * 0.045;
+        const wobble = Math.sin(simTime * 16) * wobbleRef.current * 0.07;
+        modelRoot.position.y = targetY + Math.sin(simTime * 1.4) * 0.04;
         modelRoot.scale.setScalar(baseScale * userScaleRef.current * (1 + wobble));
       }
 
-      artPopGroup.position.y = 1.35 + Math.sin(simTime * 1.4) * 0.06;
+      artPopGroup.position.y = 1.38 + Math.sin(simTime * 1.4) * 0.055;
       artPopGroup.scale.setScalar(userScaleRef.current);
 
       if (st.autoSpin) {
-        rotationRef.current.y += dt * 0.42 * st.simSpeed;
+        rotationRef.current.y += dt * 0.38 * st.simSpeed;
       }
       pivot.rotation.y = rotationRef.current.y;
       pivot.rotation.x = rotationRef.current.x * 0.35;
@@ -456,15 +511,15 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
       animatedParts.forEach(({ group, part, basePos, explodeVec }, idx) => {
         group.position.copy(basePos).addScaledVector(explodeVec, smoothExplode);
         if (part.animation === 'pulse') {
-          group.scale.setScalar(1 + Math.sin(simTime * 4.2 + idx) * 0.06 * effectiveIntensity);
+          group.scale.setScalar(1 + Math.sin(simTime * 4.2 + idx) * 0.055 * effectiveIntensity);
         } else if (part.animation === 'float' || part.animation === 'bob') {
-          group.position.y += Math.sin(simTime * 2.4 + idx) * 0.065 * effectiveIntensity;
+          group.position.y += Math.sin(simTime * 2.3 + idx) * 0.06 * effectiveIntensity;
         } else if (part.animation === 'spin' || part.animation === 'orbit') {
-          group.rotation.y = simTime * 0.75;
+          group.rotation.y = simTime * 0.7;
         }
       });
 
-      pMat.opacity = clamp(effectiveIntensity * 0.85, 0.08, 1);
+      pMat.opacity = clamp(effectiveIntensity * 0.85, 0.1, 0.95);
       particles.forEach((p, idx) => {
         const life = (simTime * 0.42 * p.speed + p.phase) % 1;
         const spread = p.radius * (0.65 + effectiveIntensity * 0.65);
@@ -474,7 +529,7 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
             0.35 + life * 2.35,
             Math.sin(p.angle + life * 2) * spread * (0.3 + life)
           );
-          p.mesh.scale.setScalar((1 - life * 0.5) * (0.6 + effectiveIntensity * 0.6));
+          p.mesh.scale.setScalar((1 - life * 0.5) * (0.6 + effectiveIntensity * 0.55));
         } else if (pStyle === 'burst') {
           const r = life * (1.2 + effectiveIntensity * 1.1);
           p.mesh.position.set(
@@ -482,7 +537,7 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
             1.2 + Math.sin(p.phase * Math.PI * 2) * r * 0.75 + life * 0.5,
             Math.sin(p.angle) * r
           );
-          p.mesh.scale.setScalar((1 - life) * (0.7 + effectiveIntensity * 0.8));
+          p.mesh.scale.setScalar((1 - life) * (0.7 + effectiveIntensity * 0.75));
         } else if (pStyle === 'flow') {
           const theta = life * Math.PI * 2;
           p.mesh.position.set(
@@ -490,7 +545,7 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
             1.15 + Math.sin(theta * 2) * 0.55,
             Math.sin(theta + idx * 0.2) * spread * 0.7
           );
-          p.mesh.scale.setScalar(0.65 + effectiveIntensity * 0.45);
+          p.mesh.scale.setScalar(0.65 + effectiveIntensity * 0.4);
         } else if (pStyle === 'orbit') {
           const a = p.angle + simTime * p.speed;
           p.mesh.position.set(
@@ -498,14 +553,14 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
             1.15 + Math.sin(a * 2 + p.phase * 6) * 0.32,
             Math.sin(a) * spread * 1.25
           );
-          p.mesh.scale.setScalar(0.6 + effectiveIntensity * 0.4);
+          p.mesh.scale.setScalar(0.6 + effectiveIntensity * 0.35);
         } else {
           p.mesh.position.set(
             Math.cos(p.angle + simTime * 0.4) * spread,
             0.4 + ((life * 2.0) % 2.0),
             Math.sin(p.angle + simTime * 0.4) * spread
           );
-          p.mesh.scale.setScalar((0.5 + Math.sin(simTime * 5 + idx) * 0.4) * effectiveIntensity);
+          p.mesh.scale.setScalar((0.5 + Math.sin(simTime * 5 + idx) * 0.35) * effectiveIntensity);
         }
       });
 
@@ -513,15 +568,15 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
         const isSel = st.selectedPartId === id;
         group.traverse((child) => {
           if ((child as THREE.Mesh).isMesh) {
-            const mat = (child as THREE.Mesh).material as THREE.MeshStandardMaterial;
+            const mat = (child as THREE.Mesh).material as THREE.MeshPhongMaterial;
             if (mat && 'emissive' in mat) {
               if (mat.userData.origEmissive === undefined) {
                 mat.userData.origEmissive = mat.emissive.getHex();
-                mat.userData.origIntensity = mat.emissiveIntensity ?? 0;
+                mat.userData.origIntensity = mat.emissiveIntensity ?? 0.3;
               }
               if (isSel) {
                 mat.emissive.setHex(0x38bdf8);
-                mat.emissiveIntensity = 0.65 + Math.sin(simTime * 6) * 0.25;
+                mat.emissiveIntensity = 0.7 + Math.sin(simTime * 6) * 0.25;
               } else {
                 mat.emissive.setHex(mat.userData.origEmissive);
                 mat.emissiveIntensity = mat.userData.origIntensity;
@@ -531,24 +586,32 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
         });
       });
 
-      ring.scale.setScalar((1 + Math.sin(simTime * 2.5) * 0.03 + burstEnergyRef.current * 0.18) * userScaleRef.current);
+      const ringPulse = (1 + Math.sin(simTime * 2.4) * 0.025 + burstEnergyRef.current * 0.16) * userScaleRef.current;
+      outerRing.scale.setScalar(ringPulse);
+      innerRing.scale.setScalar(userScaleRef.current);
+
       renderer.render(scene, camera);
       gl.endFrameEXP();
 
-      // Project 3D part centers to 2D floating AR labels every 5 frames (~12fps)
+      // Project crisp non-overlapping AR labels every 5 frames
       if (st.showLabels && st.visualMode === 'model3d' && frameCount % 5 === 0) {
         const vw = viewSizeRef.current.width;
         const vh = viewSizeRef.current.height;
-        const projected: ProjectedLabel[] = animatedParts.map(({ group, part, localCenter }) => {
+        const placed: ProjectedLabel[] = [];
+        animatedParts.forEach(({ group, part, localCenter }) => {
           worldVec.copy(localCenter);
           group.localToWorld(worldVec);
           worldVec.project(camera);
           const x = (worldVec.x * 0.5 + 0.5) * vw;
           const y = (-worldVec.y * 0.5 + 0.5) * vh;
-          const visible = worldVec.z < 1 && x > 24 && x < vw - 24 && y > 88 && y < vh - 260;
-          return { id: part.id, name: part.name, x, y, visible };
+          const inBounds = worldVec.z < 1 && x > 48 && x < vw - 48 && y > 105 && y < vh - 210;
+          // Skip overlapping pins so labels stay ultra-clean
+          const overlaps = placed.some((p) => Math.abs(p.x - x) < 92 && Math.abs(p.y - y) < 30);
+          if (inBounds && (!overlaps || st.selectedPartId === part.id)) {
+            placed.push({ id: part.id, name: part.name, x, y, visible: true });
+          }
         });
-        setLabels(projected);
+        setLabels(placed);
       }
     };
 
@@ -557,29 +620,36 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
 
   return (
     <View style={StyleSheet.absoluteFill} onLayout={handleLayout} {...panResponder.panHandlers}>
-      <GLView style={StyleSheet.absoluteFill} onContextCreate={handleContextCreate} />
+      <GLView
+        style={StyleSheet.absoluteFill}
+        msaaSamples={4}
+        onContextCreate={handleContextCreate}
+      />
 
-      {/* Floating 3D-tracked AR Callout Pins */}
       {showLabels && visualMode === 'model3d' && (
         <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-          {labels.map((lbl) =>
-            lbl.visible ? (
-              <TouchableOpacity
-                key={lbl.id}
-                onPress={() => onTapPart(lbl.id)}
+          {labels.map((lbl) => (
+            <TouchableOpacity
+              key={lbl.id}
+              onPress={() => onTapPart(lbl.id)}
+              activeOpacity={0.85}
+              style={[
+                styles.arPin,
+                selectedPartId === lbl.id ? styles.arPinActive : null,
+                { left: lbl.x - 48, top: lbl.y - 14 },
+              ]}
+            >
+              <View
                 style={[
-                  styles.arPin,
-                  selectedPartId === lbl.id ? styles.arPinActive : null,
-                  { left: lbl.x - 46, top: lbl.y - 14 },
+                  styles.arPinDot,
+                  selectedPartId === lbl.id ? { backgroundColor: '#fff' } : null,
                 ]}
-              >
-                <View style={styles.arPinDot} />
-                <Text style={styles.arPinText} numberOfLines={1}>
-                  {lbl.name}
-                </Text>
-              </TouchableOpacity>
-            ) : null
-          )}
+              />
+              <Text style={styles.arPinText} numberOfLines={1}>
+                {lbl.name}
+              </Text>
+            </TouchableOpacity>
+          ))}
         </View>
       )}
     </View>
@@ -592,16 +662,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: 'rgba(11, 15, 24, 0.78)',
+    backgroundColor: 'rgba(10, 14, 23, 0.74)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.25)',
-    paddingHorizontal: 9,
-    paddingVertical: 4,
+    borderColor: 'rgba(255, 255, 255, 0.28)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
     borderRadius: 99,
-    maxWidth: 130,
+    maxWidth: 132,
+    shadowColor: '#000',
+    shadowOpacity: 0.35,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
   },
   arPinActive: {
-    backgroundColor: 'rgba(14, 165, 233, 0.88)',
+    backgroundColor: 'rgba(14, 165, 233, 0.92)',
     borderColor: '#e0f2fe',
   },
   arPinDot: {
@@ -611,8 +685,9 @@ const styles = StyleSheet.create({
     backgroundColor: '#38bdf8',
   },
   arPinText: {
-    color: '#f8fafc',
+    color: '#ffffff',
     fontSize: 11,
     fontWeight: '700',
+    letterSpacing: 0.1,
   },
 });

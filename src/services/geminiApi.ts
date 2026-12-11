@@ -60,12 +60,13 @@ Step 1: Is there a visible printed book page, textbook diagram, poem, storybook 
 - If YES: set "detected": true and immediately craft a richly detailed, recognizable, interactive 3D sculpture of the subject on that page for Three.js!
 
 Rules when detected is true:
-1. Break the subject into 3 to 6 named interactive "parts".
-2. Build each part from 2 to 6 crisp 3D shapes:
-   - Supported types: "sphere", "box", "cylinder", "cone", "torus", "capsule", "ring", "octahedron", "dodecahedron", and "tube" (for smooth curved organic geometry like blood vessels, vines, tails, rivers, stems, lightning, DNA strands — when using "tube", provide 3-5 3D control points in "points" and optional "radius" like 0.09!).
-   - Keep everything centered around x: 0, y: 1.2, z: 0 (bounds x: [-1.4, 1.4], y: [0.2, 2.4], z: [-1.4, 1.4]).
-   - Use vivid, accurate hex colors, emissive glow for light/energy/stars/lava/magic, and opacity < 1 for glass/water/membranes.
+1. Break the subject into 3 to 5 clean, cohesive, museum-grade interactive "parts" (never cluttered or messy).
+2. Build each part from 2 to 5 harmonious, well-proportioned 3D shapes:
+   - Supported types: "sphere", "box", "cylinder", "cone", "torus", "capsule", "ring", "octahedron", "dodecahedron", and "tube" (for smooth curved organic geometry — when using "tube", provide 3-5 3D control points in "points" and optional "radius" like 0.08).
+   - Keep everything cleanly connected, balanced, and centered around x: 0, y: 1.2, z: 0 (bounds x: [-1.3, 1.3], y: [0.25, 2.3], z: [-1.3, 1.3]).
+   - Use bright, crisp, curated color palettes (avoid muddy browns/greys; use luminous accents and emissive glow where fitting).
    - Give each part an "explodeOffset" [dx, dy, dz] and an "animation": "none" | "pulse" | "float" | "spin" | "orbit" | "bob".
+   - Set "preferredVisual": "model3d" for diagrams, science objects, planets, anatomy, machines, or clear physical objects; set "preferredVisual": "artpop" for text-heavy poetry pages or richly painted story illustrations where floating the actual page artwork in 3D with glowing particles looks best!
 3. Design an interactive AR "simulation" tailored to THIS subject:
    - "speedLabel": 1-2 word speed label (e.g. "Heart Rate", "Orbit Speed", "Wind", "Tempo").
    - "intensityLabel": 1-2 word intensity label (e.g. "Pressure", "Sunlight", "Magic", "Energy").
@@ -108,6 +109,7 @@ Return strictly valid JSON matching the schema.`;
             title: { type: 'string' },
             subtitle: { type: 'string' },
             mode: { type: 'string', enum: ['educational', 'story'] },
+            preferredVisual: { type: 'string', enum: ['model3d', 'artpop'] },
             voicePersona: {
               type: 'string',
               enum: ['poet', 'storyteller', 'educator', 'dramatic', 'playful'],
@@ -216,6 +218,7 @@ Return strictly valid JSON matching the schema.`;
       title: parsed.title || 'Living Page',
       subtitle: parsed.subtitle || '3D Scene',
       mode: parsed.mode || 'educational',
+      preferredVisual: parsed.preferredVisual || (parsed.voicePersona === 'poet' ? 'artpop' : 'model3d'),
       voicePersona: parsed.voicePersona || 'storyteller',
       voiceRate: typeof parsed.voiceRate === 'number' ? Math.max(0.7, Math.min(1.2, parsed.voiceRate)) : 0.92,
       voicePitch: typeof parsed.voicePitch === 'number' ? Math.max(0.8, Math.min(1.2, parsed.voicePitch)) : 1.0,

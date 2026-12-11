@@ -24,10 +24,12 @@ import {
   Image as ImageIcon,
   KeyRound,
   Layers,
+  MessageSquare,
   Mic,
   MicOff,
   RefreshCw,
   Send,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Tag,
@@ -61,7 +63,7 @@ export default function App() {
 
   // Hands-free recognition state
   const [isRecognizing, setIsRecognizing] = useState(false);
-  const [statusHint, setStatusHint] = useState('Hold steady over any book page…');
+  const [statusHint, setStatusHint] = useState('Hold steady over any book page');
   const [scanError, setScanError] = useState<string | null>(null);
   const inFlightRef = useRef(false);
 
@@ -72,10 +74,15 @@ export default function App() {
   const [exploded, setExploded] = useState(false);
   const [autoSpin, setAutoSpin] = useState(true);
   const [arDeskMode, setArDeskMode] = useState(true);
-  const [showLabels, setShowLabels] = useState(true);
+  const [showLabels, setShowLabels] = useState(false);
   const [simSpeed, setSimSpeed] = useState(1.0);
   const [simIntensity, setSimIntensity] = useState(0.75);
   const [actionPulse, setActionPulse] = useState(0);
+
+  // Clean Minimal HUD popovers
+  const [showControls, setShowControls] = useState(false);
+  const [showAskInput, setShowAskInput] = useState(false);
+  const [captionExpanded, setCaptionExpanded] = useState(false);
 
   // Expressive Gemini 3.8 TTS + Voice Mic state
   const [voiceEnabled, setVoiceEnabled] = useState(true);
@@ -123,11 +130,11 @@ export default function App() {
     inFlightRef.current = true;
     setIsRecognizing(true);
     setScanError(null);
-    setStatusHint('Recognizing page…');
+    setStatusHint('Lifting page into 3D…');
 
     try {
       const frame = await cameraRef.current.takePictureAsync({
-        quality: 0.38,
+        quality: 0.45,
         base64: true,
         shutterSound: false,
       });
@@ -137,16 +144,20 @@ export default function App() {
       if (res.detected && res.page) {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         setPage3D(res.page);
-        setVisualMode('model3d');
+        setVisualMode(res.page.preferredVisual || 'model3d');
         setSelectedPartId(null);
         setExploded(false);
         setArDeskMode(true);
+        setShowLabels(false);
+        setShowControls(false);
+        setShowAskInput(false);
+        setCaptionExpanded(false);
         setSimSpeed(1.0);
         setSimIntensity(0.75);
         setMessages([{ id: `intro-${Date.now()}`, role: 'tutor', text: res.page.summary }]);
         speak(res.page.summary, res.page);
       } else {
-        setStatusHint(res.hint || 'Move to a book page & hold steady');
+        setStatusHint(res.hint || 'Aim at a book page & hold steady');
       }
     } catch (err: any) {
       setScanError(err?.message || 'Recognition error — check API key or quota.');
@@ -156,7 +167,6 @@ export default function App() {
     }
   }, [apiKey, speak]);
 
-  // Hands-free accelerometer stability trigger (zero taps, zero wasted quota while still!)
   const watchEnabled = Boolean(
     permission?.granted && cameraReady && keyLoaded && apiKey.trim() && !page3D && !showKeyModal
   );
@@ -169,7 +179,7 @@ export default function App() {
       setSelectedPartId(partId);
       const part = page3D.parts.find((p) => p.id === partId);
       if (!part) return;
-      const reply = `${part.name}: ${part.explanation}${part.funFact ? ` ${part.funFact}` : ''}`;
+      const reply = `${part.name} — ${part.explanation}${part.funFact ? ` ${part.funFact}` : ''}`;
       setMessages((prev) => [...prev, { id: `p-${Date.now()}`, role: 'tutor', text: reply, highlightPartId: partId }]);
       speak(reply, page3D);
     },
@@ -198,6 +208,7 @@ export default function App() {
     const q = (raw ?? question).trim();
     if (!q || !page3D || isAsking) return;
     setQuestion('');
+    setShowAskInput(false);
     await stopVoice();
     setMessages((prev) => [...prev, { id: `u-${Date.now()}`, role: 'user', text: q }]);
 
@@ -215,7 +226,6 @@ export default function App() {
     }
   };
 
-  // Tap Mic to interrupt the voice and speak a question out loud!
   const handleToggleMic = async () => {
     if (!page3D || isAsking) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
@@ -261,8 +271,10 @@ export default function App() {
     await stopVoice();
     setPage3D(null);
     setSelectedPartId(null);
+    setShowControls(false);
+    setShowAskInput(false);
     setScanError(null);
-    setStatusHint('Move to the next page & hold steady…');
+    setStatusHint('Aim at the next page & hold steady');
   };
 
   if (!permission) return <View style={styles.container} />;
@@ -271,17 +283,21 @@ export default function App() {
     return (
       <SafeAreaView style={styles.permissionScreen}>
         <StatusBar style="light" />
-        <Camera size={42} color="#38bdf8" />
-        <Text style={styles.permTitle}>Point at any printed book</Text>
+        <View style={styles.permIconWrap}>
+          <Camera size={34} color="#38bdf8" />
+        </View>
+        <Text style={styles.permTitle}>LivingPage 3D</Text>
         <Text style={styles.permBody}>
-          LivingPage 3D automatically recognizes any page when you hold steady, lifts an interactive 3D AR simulation off the paper, and reads it aloud in-character.
+          Point your camera at any printed book page — illustrations rise off the paper in crisp 3D while an expressive voice brings the page to life.
         </Text>
         <TouchableOpacity style={styles.primaryBtn} onPress={requestPermission}>
-          <Text style={styles.primaryBtnText}>Allow Camera Access</Text>
+          <Text style={styles.primaryBtnText}>Enable Camera</Text>
         </TouchableOpacity>
       </SafeAreaView>
     );
   }
+
+  const latestText = messages[messages.length - 1]?.text || '';
 
   return (
     <KeyboardAvoidingView
@@ -300,7 +316,7 @@ export default function App() {
         />
       )}
 
-      {/* Interactive 3D AR Simulation + Floating Part Labels */}
+      {/* Full-bleed 4x MSAA Interactive 3D AR Stage */}
       {page3D && (
         <Living3DView
           page={page3D}
@@ -317,26 +333,28 @@ export default function App() {
         />
       )}
 
-      {/* Floating Top Bar */}
-      <SafeAreaView style={styles.topOverlay}>
+      {/* Minimalist Floating Top Bar */}
+      <SafeAreaView style={styles.topOverlay} pointerEvents="box-none">
         {page3D ? (
           <>
-            <TouchableOpacity style={styles.glassBtn} onPress={handleScanNextPage}>
-              <RefreshCw size={15} color="#fff" />
-              <Text style={styles.glassBtnText}>Next Page</Text>
+            <TouchableOpacity style={styles.topCircleBtn} onPress={handleScanNextPage}>
+              <RefreshCw size={17} color="#fff" />
             </TouchableOpacity>
 
-            <View style={styles.titlePill}>
-              <Text style={styles.titleText} numberOfLines={1}>
+            <View style={styles.topCenterPill}>
+              <Text style={styles.topTitle} numberOfLines={1}>
                 {page3D.title}
               </Text>
-              <Text style={styles.subtitleText} numberOfLines={1}>
-                {page3D.voicePersona.toUpperCase()} · {page3D.subtitle}
-              </Text>
+              <View style={styles.personaRow}>
+                <View style={[styles.personaDot, { backgroundColor: page3D.accentColor || '#38bdf8' }]} />
+                <Text style={styles.topSub} numberOfLines={1}>
+                  {page3D.voicePersona.toUpperCase()}
+                </Text>
+              </View>
             </View>
 
             <TouchableOpacity
-              style={styles.iconCircle}
+              style={styles.topCircleBtn}
               onPress={() => {
                 if (isSpeaking) stopVoice();
                 setVoiceEnabled((v) => !v);
@@ -347,51 +365,51 @@ export default function App() {
           </>
         ) : (
           <>
-            <View style={styles.brandPill}>
-              <Sparkles size={15} color="#38bdf8" />
-              <Text style={styles.brandText}>LivingPage 3D</Text>
+            <View style={styles.brandCapsule}>
+              <Sparkles size={14} color="#38bdf8" />
+              <Text style={styles.brandText}>LivingPage</Text>
             </View>
 
             <TouchableOpacity
-              style={[styles.keyPill, apiKey ? styles.keyPillConnected : null]}
+              style={[styles.keyCapsule, apiKey ? styles.keyCapsuleReady : null]}
               onPress={() => setShowKeyModal(true)}
             >
-              <KeyRound size={14} color={apiKey ? '#34d399' : '#f8fafc'} />
-              <Text style={[styles.keyPillText, apiKey ? { color: '#34d399' } : null]}>
-                {apiKey ? 'Hands-Free On' : 'Add API Key'}
+              <KeyRound size={13} color={apiKey ? '#34d399' : '#f8fafc'} />
+              <Text style={[styles.keyText, apiKey ? { color: '#34d399' } : null]}>
+                {apiKey ? 'Ready' : 'API Key'}
               </Text>
             </TouchableOpacity>
           </>
         )}
       </SafeAreaView>
 
-      {/* Bottom Hands-Free Stability HUD (no shutter button!) */}
+      {/* Clean Camera-Watching Pill (zero clutter!) */}
       {!page3D && (
         <View style={styles.watchHud}>
           {!apiKey ? (
-            <TouchableOpacity style={styles.setupCard} onPress={() => setShowKeyModal(true)}>
-              <KeyRound size={18} color="#38bdf8" />
-              <Text style={styles.setupText}>Tap to add your Gemini API key — auto-recognition starts instantly</Text>
+            <TouchableOpacity style={styles.watchCapsule} onPress={() => setShowKeyModal(true)}>
+              <KeyRound size={15} color="#38bdf8" />
+              <Text style={styles.watchText}>Tap to connect Gemini API key</Text>
             </TouchableOpacity>
           ) : scanError ? (
-            <View style={styles.errorCard}>
-              <Text style={styles.errorText}>{scanError}</Text>
-              <TouchableOpacity onPress={captureAndRecognize}>
-                <Text style={styles.retryLink}>Retry</Text>
-              </TouchableOpacity>
-            </View>
+            <TouchableOpacity style={styles.errorCapsule} onPress={captureAndRecognize}>
+              <Text style={styles.errorText} numberOfLines={2}>
+                {scanError}
+              </Text>
+              <Text style={styles.retryTag}>Retry</Text>
+            </TouchableOpacity>
           ) : (
-            <TouchableOpacity style={styles.watchPill} onPress={captureAndRecognize} disabled={isRecognizing}>
+            <TouchableOpacity style={styles.watchCapsule} onPress={captureAndRecognize} disabled={isRecognizing}>
               {isRecognizing || stability === 'settling' ? (
                 <ActivityIndicator size="small" color="#38bdf8" />
               ) : (
-                <Sparkles size={15} color="#38bdf8" />
+                <View style={styles.livePulseDot} />
               )}
               <Text style={styles.watchText}>
                 {isRecognizing
-                  ? 'Recognizing page & building 3D…'
+                  ? 'Lifting page into 3D…'
                   : stability === 'moving'
-                  ? 'Aim at a book page…'
+                  ? 'Point at any book page'
                   : stability === 'settling'
                   ? 'Hold steady…'
                   : statusHint}
@@ -401,158 +419,206 @@ export default function App() {
         </View>
       )}
 
-      {/* Bottom Interactive AR Simulation & Voice Sheet */}
+      {/* ===================================================================
+          CLEAN MINIMAL SPATIAL HUD (75% unobstructed 3D AR viewport!)
+         =================================================================== */}
       {page3D && (
-        <View style={styles.bottomSheet}>
-          {/* Live Simulation Controls */}
-          <View style={styles.simRow}>
-            <TouchableOpacity
-              style={styles.actionTriggerBtn}
-              onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
-                setActionPulse((c) => c + 1);
-              }}
-            >
-              <Zap size={14} color="#fff" />
-              <Text style={styles.actionTriggerText}>{page3D.simulation.actionLabel}</Text>
-            </TouchableOpacity>
+        <View style={styles.bottomHudWrap} pointerEvents="box-none">
+          {/* Expandable Frosted Controls Popover (hidden by default so UI stays super clean!) */}
+          {showControls && (
+            <View style={styles.controlsPopover}>
+              <View style={styles.popRow}>
+                <TouchableOpacity
+                  style={[styles.popChip, visualMode === 'artpop' ? styles.popChipActive : null]}
+                  onPress={() => setVisualMode((m) => (m === 'model3d' ? 'artpop' : 'model3d'))}
+                >
+                  {visualMode === 'model3d' ? (
+                    <ImageIcon size={14} color="#e2e8f0" />
+                  ) : (
+                    <Box size={14} color="#fff" />
+                  )}
+                  <Text style={styles.popChipText}>
+                    {visualMode === 'model3d' ? 'Art Pop-Out' : '3D Model'}
+                  </Text>
+                </TouchableOpacity>
 
-            <TouchableOpacity
-              style={styles.simCycleChip}
-              onPress={() => {
-                Haptics.selectionAsync().catch(() => {});
-                setSimSpeed((s) => (s < 0.7 ? 1.0 : s < 1.5 ? 2.0 : 0.4));
-              }}
-            >
-              <Gauge size={13} color="#38bdf8" />
-              <Text style={styles.ctrlChipText}>
-                {page3D.simulation.speedLabel} {simSpeed.toFixed(1)}x
-              </Text>
-            </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.popChip, exploded ? styles.popChipActive : null]}
+                  onPress={() => {
+                    Haptics.selectionAsync().catch(() => {});
+                    setExploded((v) => !v);
+                  }}
+                >
+                  <Layers size={14} color="#fff" />
+                  <Text style={styles.popChipText}>{exploded ? 'Assemble' : 'Explode'}</Text>
+                </TouchableOpacity>
 
-            <TouchableOpacity
-              style={styles.simCycleChip}
-              onPress={() => {
-                Haptics.selectionAsync().catch(() => {});
-                setSimIntensity((v) => (v < 0.5 ? 0.75 : v < 0.9 ? 1.0 : 0.3));
-              }}
-            >
-              <Flame size={13} color="#fb923c" />
-              <Text style={styles.ctrlChipText}>
-                {page3D.simulation.intensityLabel} {Math.round(simIntensity * 100)}%
-              </Text>
-            </TouchableOpacity>
-          </View>
+                <TouchableOpacity
+                  style={[styles.popChip, showLabels ? styles.popChipActive : null]}
+                  onPress={() => setShowLabels((v) => !v)}
+                >
+                  <Tag size={14} color="#fff" />
+                  <Text style={styles.popChipText}>Labels</Text>
+                </TouchableOpacity>
+              </View>
 
-          {/* AR Visual & Voice Controls */}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.controlsRow}>
-            <TouchableOpacity
-              style={[styles.ctrlChip, visualMode === 'artpop' ? styles.ctrlChipActive : null]}
-              onPress={() => setVisualMode((m) => (m === 'model3d' ? 'artpop' : 'model3d'))}
-            >
-              {visualMode === 'model3d' ? (
-                <ImageIcon size={13} color="#e2e8f0" />
-              ) : (
-                <Box size={13} color="#fda4af" />
-              )}
-              <Text style={styles.ctrlChipText}>
-                {visualMode === 'model3d' ? 'Art Pop-Out' : '3D Model'}
-              </Text>
-            </TouchableOpacity>
+              <View style={styles.popRow}>
+                <TouchableOpacity
+                  style={styles.popChip}
+                  onPress={() => {
+                    Haptics.selectionAsync().catch(() => {});
+                    setSimSpeed((s) => (s < 0.7 ? 1.0 : s < 1.5 ? 2.0 : 0.4));
+                  }}
+                >
+                  <Gauge size={14} color="#38bdf8" />
+                  <Text style={styles.popChipText}>
+                    {page3D.simulation.speedLabel} {simSpeed.toFixed(1)}x
+                  </Text>
+                </TouchableOpacity>
 
-            <TouchableOpacity
-              style={[styles.ctrlChip, exploded ? styles.ctrlChipActive : null]}
-              onPress={() => {
-                Haptics.selectionAsync().catch(() => {});
-                setExploded((v) => !v);
-              }}
-            >
-              <Layers size={13} color={exploded ? '#fda4af' : '#e2e8f0'} />
-              <Text style={styles.ctrlChipText}>{exploded ? 'Assemble' : 'Explode'}</Text>
-            </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.popChip}
+                  onPress={() => {
+                    Haptics.selectionAsync().catch(() => {});
+                    setSimIntensity((v) => (v < 0.5 ? 0.75 : v < 0.9 ? 1.0 : 0.3));
+                  }}
+                >
+                  <Flame size={14} color="#fb923c" />
+                  <Text style={styles.popChipText}>
+                    {page3D.simulation.intensityLabel} {Math.round(simIntensity * 100)}%
+                  </Text>
+                </TouchableOpacity>
 
-            <TouchableOpacity
-              style={[styles.ctrlChip, showLabels ? styles.ctrlChipActive : null]}
-              onPress={() => setShowLabels((v) => !v)}
-            >
-              <Tag size={13} color={showLabels ? '#fda4af' : '#e2e8f0'} />
-              <Text style={styles.ctrlChipText}>Labels</Text>
-            </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.popChip, arDeskMode ? styles.popChipActive : null]}
+                  onPress={() => setArDeskMode((v) => !v)}
+                >
+                  <Eye size={14} color="#fff" />
+                  <Text style={styles.popChipText}>{arDeskMode ? 'AR' : 'Studio'}</Text>
+                </TouchableOpacity>
 
-            <TouchableOpacity
-              style={[styles.ctrlChip, arDeskMode ? styles.ctrlChipActive : null]}
-              onPress={() => setArDeskMode((v) => !v)}
-            >
-              <Eye size={13} color={arDeskMode ? '#fda4af' : '#e2e8f0'} />
-              <Text style={styles.ctrlChipText}>{arDeskMode ? 'Desk AR' : 'Studio'}</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.ctrlChip, autoSpin ? styles.ctrlChipActive : null]}
-              onPress={() => setAutoSpin((v) => !v)}
-            >
-              <Sparkles size={13} color={autoSpin ? '#fda4af' : '#e2e8f0'} />
-              <Text style={styles.ctrlChipText}>Spin</Text>
-            </TouchableOpacity>
-
-            {isSpeaking ? (
-              <TouchableOpacity style={styles.interruptChip} onPress={stopVoice}>
-                <Square size={11} color="#fda4af" />
-                <Text style={styles.ctrlChipText}>Stop</Text>
-              </TouchableOpacity>
-            ) : (
-              <TouchableOpacity
-                style={styles.ctrlChip}
-                onPress={() => {
-                  const latest = messages[messages.length - 1]?.text || page3D.summary;
-                  setVoiceEnabled(true);
-                  speak(latest, page3D);
-                }}
-              >
-                <Volume2 size={13} color="#38bdf8" />
-                <Text style={styles.ctrlChipText}>Read Aloud</Text>
-              </TouchableOpacity>
-            )}
-          </ScrollView>
-
-          {/* Latest Recitation / Answer */}
-          {messages.length > 0 && (
-            <ScrollView style={styles.tutorBox} nestedScrollEnabled>
-              <Text style={styles.tutorText}>{messages[messages.length - 1].text}</Text>
-            </ScrollView>
+                <TouchableOpacity
+                  style={[styles.popChip, autoSpin ? styles.popChipActive : null]}
+                  onPress={() => setAutoSpin((v) => !v)}
+                >
+                  <Sparkles size={14} color="#fff" />
+                  <Text style={styles.popChipText}>Spin</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
           )}
 
-          {/* Talk-to-Interrupt Mic + Text Ask Bar */}
-          <View style={styles.askRow}>
+          {/* Sleek Floating Keyboard Ask Bar (only visible when tapped) */}
+          {showAskInput && (
+            <View style={styles.floatingAskBar}>
+              <TextInput
+                style={styles.floatingAskInput}
+                placeholder="Ask anything about this page…"
+                placeholderTextColor="#94a3b8"
+                value={question}
+                onChangeText={setQuestion}
+                onSubmitEditing={() => handleAsk()}
+                returnKeyType="send"
+                autoFocus
+              />
+              <TouchableOpacity
+                style={styles.floatingSendBtn}
+                disabled={!question.trim() || isAsking}
+                onPress={() => handleAsk()}
+              >
+                <Send size={15} color="#fff" />
+              </TouchableOpacity>
+            </View>
+          )}
+
+          {/* Cinema-Style Floating Caption Card (tap to expand/collapse) */}
+          {latestText.length > 0 && !showAskInput && (
             <TouchableOpacity
-              style={[styles.micBtn, isRecording ? styles.micBtnRecording : null]}
+              activeOpacity={0.9}
+              onPress={() => setCaptionExpanded((v) => !v)}
+              style={styles.captionCard}
+            >
+              {captionExpanded ? (
+                <ScrollView style={{ maxHeight: 150 }} nestedScrollEnabled>
+                  <Text style={styles.captionText}>{latestText}</Text>
+                </ScrollView>
+              ) : (
+                <Text style={styles.captionText} numberOfLines={2}>
+                  {latestText}
+                </Text>
+              )}
+            </TouchableOpacity>
+          )}
+
+          {/* Single Ultra-Clean Floating Glass Dock */}
+          <View style={styles.glassDock}>
+            {/* Talk / Interrupt Mic Orb */}
+            <TouchableOpacity
+              style={[styles.micOrb, isRecording ? styles.micOrbActive : null]}
               onPress={handleToggleMic}
               disabled={isAsking}
             >
-              {isRecording ? <MicOff size={18} color="#fff" /> : <Mic size={18} color="#fff" />}
-            </TouchableOpacity>
-
-            <TextInput
-              style={styles.askInput}
-              placeholder={isRecording ? 'Listening… tap mic to send' : 'Ask or tap mic to interrupt…'}
-              placeholderTextColor="#94a3b8"
-              value={question}
-              onChangeText={setQuestion}
-              onSubmitEditing={() => handleAsk()}
-              returnKeyType="send"
-              editable={!isRecording}
-            />
-
-            <TouchableOpacity
-              style={[styles.sendBtn, (!question.trim() || isAsking) ? { opacity: 0.45 } : null]}
-              disabled={!question.trim() || isAsking}
-              onPress={() => handleAsk()}
-            >
               {isAsking ? (
                 <ActivityIndicator size="small" color="#fff" />
+              ) : isRecording ? (
+                <MicOff size={20} color="#fff" />
               ) : (
-                <Send size={16} color="#fff" />
+                <Mic size={20} color="#fff" />
               )}
+            </TouchableOpacity>
+
+            {/* Primary Simulation Action or Stop Voice */}
+            {isSpeaking ? (
+              <TouchableOpacity style={styles.dockPrimaryStop} onPress={stopVoice}>
+                <Square size={13} color="#fff" />
+                <Text style={styles.dockPrimaryText}>Stop Voice</Text>
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity
+                style={styles.dockPrimaryAction}
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
+                  setActionPulse((c) => c + 1);
+                }}
+              >
+                <Zap size={15} color="#fff" />
+                <Text style={styles.dockPrimaryText}>{page3D.simulation.actionLabel}</Text>
+              </TouchableOpacity>
+            )}
+
+            {/* Replay Audio */}
+            {!isSpeaking && (
+              <TouchableOpacity
+                style={styles.dockIconBtn}
+                onPress={() => {
+                  setVoiceEnabled(true);
+                  speak(latestText || page3D.summary, page3D);
+                }}
+              >
+                <Volume2 size={18} color="#e2e8f0" />
+              </TouchableOpacity>
+            )}
+
+            {/* Type Question Toggle */}
+            <TouchableOpacity
+              style={[styles.dockIconBtn, showAskInput ? styles.dockIconBtnActive : null]}
+              onPress={() => {
+                setShowControls(false);
+                setShowAskInput((v) => !v);
+              }}
+            >
+              <MessageSquare size={17} color="#e2e8f0" />
+            </TouchableOpacity>
+
+            {/* Compact Controls Popover Toggle */}
+            <TouchableOpacity
+              style={[styles.dockIconBtn, showControls ? styles.dockIconBtnActive : null]}
+              onPress={() => {
+                setShowAskInput(false);
+                setShowControls((v) => !v);
+              }}
+            >
+              <SlidersHorizontal size={17} color="#e2e8f0" />
             </TouchableOpacity>
           </View>
         </View>
@@ -569,7 +635,7 @@ export default function App() {
               </TouchableOpacity>
             </View>
             <Text style={styles.modalDesc}>
-              Saved securely in your device Keychain / Keystore. Powers hands-free page recognition, 3D AR simulation, and expressive Gemini 3.8 TTS reading.
+              Saved securely in your device Keychain / Keystore. Powers hands-free page recognition, crisp 3D AR, and expressive Gemini 3.8 TTS reading.
             </Text>
             <TextInput
               style={styles.keyInput}
@@ -592,27 +658,39 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#07090e' },
+  container: { flex: 1, backgroundColor: '#06080d' },
   fill: { flex: 1, width: '100%', height: '100%' },
   permissionScreen: {
     flex: 1,
-    backgroundColor: '#07090e',
+    backgroundColor: '#06080d',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 32,
-    gap: 14,
+    padding: 36,
+    gap: 16,
   },
-  permTitle: { color: '#fff', fontSize: 22, fontWeight: '700', textAlign: 'center' },
-  permBody: { color: '#94a3b8', fontSize: 14, textAlign: 'center', lineHeight: 21 },
+  permIconWrap: {
+    width: 72,
+    height: 72,
+    borderRadius: 24,
+    backgroundColor: 'rgba(56,189,248,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.3)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  permTitle: { color: '#fff', fontSize: 26, fontWeight: '700', letterSpacing: -0.5 },
+  permBody: { color: '#94a3b8', fontSize: 15, textAlign: 'center', lineHeight: 22 },
   primaryBtn: {
     backgroundColor: '#f43f5e',
-    paddingVertical: 13,
-    paddingHorizontal: 24,
+    paddingVertical: 14,
+    paddingHorizontal: 28,
     borderRadius: 99,
     alignItems: 'center',
     marginTop: 6,
   },
   primaryBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
+
+  /* Minimal Top Bar */
   topOverlay: {
     position: 'absolute',
     top: 0,
@@ -622,243 +700,270 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    paddingTop: Platform.OS === 'android' ? 42 : 12,
+    paddingTop: Platform.OS === 'android' ? 42 : 10,
     gap: 10,
   },
-  brandPill: {
+  brandCapsule: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
-    backgroundColor: 'rgba(15,20,30,0.72)',
+    backgroundColor: 'rgba(10,14,23,0.68)',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.14)',
     paddingHorizontal: 14,
-    paddingVertical: 9,
+    paddingVertical: 8,
     borderRadius: 99,
   },
-  brandText: { color: '#fff', fontWeight: '700', fontSize: 14 },
-  keyPill: {
+  brandText: { color: '#fff', fontWeight: '700', fontSize: 14, letterSpacing: -0.2 },
+  keyCapsule: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: 'rgba(15,20,30,0.75)',
+    backgroundColor: 'rgba(10,14,23,0.68)',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.15)',
-    paddingHorizontal: 13,
-    paddingVertical: 9,
+    borderColor: 'rgba(255,255,255,0.14)',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     borderRadius: 99,
   },
-  keyPillConnected: {
-    backgroundColor: 'rgba(16,185,129,0.18)',
-    borderColor: 'rgba(16,185,129,0.45)',
+  keyCapsuleReady: {
+    backgroundColor: 'rgba(16,185,129,0.16)',
+    borderColor: 'rgba(16,185,129,0.4)',
   },
-  keyPillText: { color: '#f8fafc', fontWeight: '600', fontSize: 12.5 },
+  keyText: { color: '#f8fafc', fontWeight: '600', fontSize: 12 },
+  topCircleBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: 'rgba(10,14,23,0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  topCenterPill: {
+    flex: 1,
+    alignItems: 'center',
+    backgroundColor: 'rgba(10,14,23,0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
+    paddingHorizontal: 16,
+    paddingVertical: 7,
+    borderRadius: 99,
+  },
+  topTitle: { color: '#fff', fontWeight: '700', fontSize: 14, letterSpacing: -0.1 },
+  personaRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 1 },
+  personaDot: { width: 6, height: 6, borderRadius: 3 },
+  topSub: { color: '#94a3b8', fontSize: 10, fontWeight: '700', letterSpacing: 0.8 },
+
+  /* Camera Watching Pill */
   watchHud: {
     position: 'absolute',
-    bottom: 38,
+    bottom: 42,
     left: 20,
     right: 20,
     alignItems: 'center',
   },
-  watchPill: {
+  watchCapsule: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: 'rgba(11,15,24,0.84)',
+    backgroundColor: 'rgba(10,14,23,0.82)',
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.45)',
-    paddingHorizontal: 18,
-    paddingVertical: 12,
+    borderColor: 'rgba(255,255,255,0.18)',
+    paddingHorizontal: 20,
+    paddingVertical: 13,
     borderRadius: 99,
   },
-  watchText: { color: '#e0f2fe', fontSize: 13.5, fontWeight: '600' },
-  setupCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: 'rgba(15,20,30,0.9)',
-    borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.45)',
-    paddingHorizontal: 18,
-    paddingVertical: 14,
-    borderRadius: 18,
-  },
-  setupText: { color: '#e2e8f0', fontSize: 13, fontWeight: '600', flex: 1 },
-  errorCard: {
+  livePulseDot: { width: 9, height: 9, borderRadius: 5, backgroundColor: '#38bdf8' },
+  watchText: { color: '#f8fafc', fontSize: 14, fontWeight: '600' },
+  errorCapsule: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
     backgroundColor: 'rgba(15,20,30,0.92)',
     borderWidth: 1,
-    borderColor: 'rgba(244,63,94,0.5)',
+    borderColor: 'rgba(244,63,94,0.55)',
     paddingHorizontal: 16,
     paddingVertical: 12,
-    borderRadius: 16,
+    borderRadius: 18,
   },
-  errorText: { color: '#fecdd3', fontSize: 13, flex: 1 },
-  retryLink: { color: '#38bdf8', fontWeight: '700', fontSize: 13 },
-  glassBtn: {
+  errorText: { color: '#fecdd3', fontSize: 12.5, flex: 1 },
+  retryTag: { color: '#38bdf8', fontWeight: '700', fontSize: 13 },
+
+  /* Minimal Floating Spatial Bottom HUD */
+  bottomHudWrap: {
+    position: 'absolute',
+    bottom: Platform.OS === 'ios' ? 28 : 18,
+    left: 16,
+    right: 16,
+    alignItems: 'center',
+    gap: 10,
+  },
+  captionCard: {
+    width: '100%',
+    backgroundColor: 'rgba(10,14,23,0.74)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
+    borderRadius: 18,
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+  },
+  captionText: {
+    color: '#f8fafc',
+    fontSize: 13.5,
+    lineHeight: 20,
+    fontWeight: '500',
+    textAlign: 'center',
+  },
+  glassDock: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(15,20,30,0.78)',
+    gap: 10,
+    backgroundColor: 'rgba(10,14,23,0.84)',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.16)',
-    paddingHorizontal: 13,
-    paddingVertical: 9,
-    borderRadius: 99,
-  },
-  glassBtnText: { color: '#fff', fontWeight: '600', fontSize: 13 },
-  titlePill: {
-    flex: 1,
-    backgroundColor: 'rgba(15,20,30,0.78)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.14)',
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 14,
-  },
-  titleText: { color: '#fff', fontWeight: '700', fontSize: 14 },
-  subtitleText: { color: '#94a3b8', fontSize: 11 },
-  iconCircle: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: 'rgba(15,20,30,0.78)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.14)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  bottomSheet: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: 'rgba(13,17,26,0.92)',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    borderTopWidth: 1,
-    borderColor: 'rgba(255,255,255,0.12)',
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: Platform.OS === 'ios' ? 28 : 16,
-    gap: 9,
-  },
-  simRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
-  actionTriggerBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#f43f5e',
-    paddingHorizontal: 14,
+    paddingHorizontal: 10,
     paddingVertical: 8,
     borderRadius: 99,
+    shadowColor: '#000',
+    shadowOpacity: 0.45,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 },
   },
-  actionTriggerText: { color: '#fff', fontSize: 12.5, fontWeight: '700' },
-  simCycleChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(56,189,248,0.14)',
-    borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.35)',
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: 99,
-  },
-  controlsRow: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingVertical: 2 },
-  ctrlChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: 'rgba(255,255,255,0.07)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.12)',
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: 99,
-  },
-  ctrlChipActive: {
-    backgroundColor: 'rgba(244,63,94,0.2)',
-    borderColor: 'rgba(244,63,94,0.55)',
-  },
-  interruptChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: 'rgba(244,63,94,0.28)',
-    borderWidth: 1,
-    borderColor: '#f43f5e',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 99,
-  },
-  ctrlChipText: { color: '#f8fafc', fontSize: 12, fontWeight: '600' },
-  tutorBox: {
-    backgroundColor: 'rgba(255,255,255,0.05)',
-    borderRadius: 12,
-    padding: 11,
-    maxHeight: 105,
-  },
-  tutorText: { color: '#e2e8f0', fontSize: 13, lineHeight: 19 },
-  askRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  micBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 12,
+  micOrb: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
     backgroundColor: '#0ea5e9',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  micBtnRecording: {
+  micOrbActive: {
     backgroundColor: '#e11d48',
   },
-  askInput: {
-    flex: 1,
+  dockPrimaryAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#f43f5e',
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    borderRadius: 99,
+  },
+  dockPrimaryStop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#be123c',
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    borderRadius: 99,
+  },
+  dockPrimaryText: { color: '#fff', fontWeight: '700', fontSize: 13.5 },
+  dockIconBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dockIconBtnActive: {
+    backgroundColor: 'rgba(56,189,248,0.28)',
+    borderWidth: 1,
+    borderColor: '#38bdf8',
+  },
+
+  /* Compact Controls Popover */
+  controlsPopover: {
+    width: '100%',
+    backgroundColor: 'rgba(10,14,23,0.9)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+    borderRadius: 20,
+    padding: 12,
+    gap: 8,
+  },
+  popRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  popChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
     backgroundColor: 'rgba(255,255,255,0.08)',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.12)',
-    borderRadius: 12,
-    paddingHorizontal: 13,
-    paddingVertical: 10,
-    color: '#fff',
-    fontSize: 13.5,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 99,
   },
-  sendBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 12,
+  popChipActive: {
+    backgroundColor: 'rgba(244,63,94,0.25)',
+    borderColor: '#f43f5e',
+  },
+  popChipText: { color: '#f8fafc', fontSize: 12, fontWeight: '600' },
+
+  /* Floating Text Ask Bar */
+  floatingAskBar: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(10,14,23,0.92)',
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.45)',
+    borderRadius: 99,
+    paddingLeft: 16,
+    paddingRight: 6,
+    paddingVertical: 6,
+  },
+  floatingAskInput: {
+    flex: 1,
+    color: '#fff',
+    fontSize: 14,
+    paddingVertical: 6,
+  },
+  floatingSendBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     backgroundColor: '#f43f5e',
     alignItems: 'center',
     justifyContent: 'center',
   },
+
+  /* Settings Modal */
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(5,7,12,0.8)',
+    backgroundColor: 'rgba(5,7,12,0.82)',
     alignItems: 'center',
     justifyContent: 'center',
     padding: 20,
   },
   modalCard: {
     width: '100%',
-    backgroundColor: '#121722',
-    borderRadius: 20,
+    backgroundColor: '#111622',
+    borderRadius: 22,
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.14)',
-    padding: 20,
+    padding: 22,
     gap: 12,
   },
   modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  modalTitle: { color: '#fff', fontSize: 17, fontWeight: '700' },
-  modalDesc: { color: '#94a3b8', fontSize: 13, lineHeight: 19 },
+  modalTitle: { color: '#fff', fontSize: 18, fontWeight: '700' },
+  modalDesc: { color: '#94a3b8', fontSize: 13.5, lineHeight: 20 },
   keyInput: {
     backgroundColor: '#1a2234',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.14)',
     borderRadius: 12,
-    paddingHorizontal: 13,
-    paddingVertical: 11,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
     color: '#fff',
     fontSize: 14,
   },
