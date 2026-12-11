@@ -226,17 +226,25 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
   };
 
   const handleContextCreate = async (gl: ExpoWebGLRenderingContext) => {
-    const { drawingBufferWidth: width, drawingBufferHeight: height } = gl;
+    let bufW = gl.drawingBufferWidth;
+    let bufH = gl.drawingBufferHeight;
     const renderer = new Renderer({ gl, alpha: true, antialias: true });
-    renderer.setSize(width, height);
+    // drawingBufferWidth/Height are already native physical Retina pixels -> keep pixelRatio = 1 for 1:1 sharpness!
+    renderer.setPixelRatio(1);
+    renderer.setSize(bufW, bufH, false);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.18;
     renderer.setClearColor(0x000000, 0);
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(42, width / Math.max(1, height), 0.1, 100);
-    camera.position.set(0, 1.8, 4.35);
-    camera.lookAt(0, 1.18, 0);
+    const aspect = bufW / Math.max(1, bufH);
+    // Auto-adapt FOV and camera distance to any phone/tablet aspect ratio (tall portrait vs landscape)
+    const fov = aspect < 0.65 ? 46 : 42;
+    const fitDistance = aspect < 0.75 ? clamp(3.35 / aspect, 4.4, 6.2) : 4.2;
+    const camera = new THREE.PerspectiveCamera(fov, aspect, 0.1, 100);
+    // Look slightly lower in world space so the 3D AR model floats comfortably UPWARD above the bottom caption & dock!
+    camera.position.set(0, 1.55, fitDistance);
+    camera.lookAt(0, 0.78, 0);
     cameraRef.current = camera;
 
     // Crisp 3-Point + Hemisphere Studio Lighting (bright, clean, zero muddy shadows!)
@@ -479,11 +487,24 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
       const effectiveIntensity = clamp(st.simIntensity + burstEnergyRef.current * 0.75, 0.05, 1.8);
       simTime += dt * effectiveSpeed;
 
+      // Auto-adapt live if screen resolution or orientation changes
+      if (gl.drawingBufferWidth !== bufW || gl.drawingBufferHeight !== bufH) {
+        bufW = gl.drawingBufferWidth;
+        bufH = gl.drawingBufferHeight;
+        const nextAspect = bufW / Math.max(1, bufH);
+        camera.aspect = nextAspect;
+        camera.fov = nextAspect < 0.65 ? 46 : 42;
+        camera.position.z = nextAspect < 0.75 ? clamp(3.35 / nextAspect, 4.4, 6.2) : 4.2;
+        camera.updateProjectionMatrix();
+        renderer.setSize(bufW, bufH, false);
+      }
+
       renderer.setClearColor(st.transparentBg ? 0x000000 : 0x080c14, st.transparentBg ? 0 : 1);
 
       modelRoot.visible = st.visualMode === 'model3d';
       artPopGroup.visible = st.visualMode === 'artpop';
-      pivot.position.set(panOffsetRef.current.x, panOffsetRef.current.y, 0);
+      // Lift the default AR anchor slightly upward so it sits cleanly in the upper-middle sweet spot
+      pivot.position.set(panOffsetRef.current.x, 0.32 + panOffsetRef.current.y, 0);
 
       if (rise < 1) {
         rise = Math.min(1, rise + dt * 1.3);
