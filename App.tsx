@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  Image,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -16,9 +18,11 @@ import { StatusBar } from 'expo-status-bar';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
 import {
+  BookMarked,
   Box,
   Camera,
   Eye,
+  Film,
   Flame,
   Gauge,
   Image as ImageIcon,
@@ -33,6 +37,7 @@ import {
   Sparkles,
   Square,
   Tag,
+  Trash2,
   Volume2,
   VolumeX,
   X,
@@ -42,6 +47,13 @@ import { ArVisualMode, ScannedPage3D, TutorMessage } from './src/types';
 import { autoDetectPageTo3D, askPageTutor, askPageTutorWithAudio } from './src/services/geminiApi';
 import { loadApiKey, saveApiKey } from './src/services/storage';
 import {
+  attachVideoToSavedPage,
+  deleteSavedPage,
+  loadSavedLibrary,
+  savePageToLibrary,
+} from './src/services/libraryStore';
+import { generatePageShortFilm } from './src/services/filmEngine';
+import {
   speakExpressive,
   startMicRecording,
   stopAllVoice,
@@ -49,6 +61,7 @@ import {
 } from './src/services/voiceEngine';
 import { usePageStabilityTrigger } from './src/hooks/usePageStabilityTrigger';
 import { Living3DView } from './src/components/Living3DView';
+import { FloatingFilmCard } from './src/components/FloatingFilmCard';
 
 export default function App() {
   const [permission, requestPermission] = useCameraPermissions();
@@ -61,11 +74,20 @@ export default function App() {
   const [showKeyModal, setShowKeyModal] = useState(false);
   const [keyDraft, setKeyDraft] = useState('');
 
-  // Hands-free recognition state
+  // Hands-free recognition + Zero-Wait Instant Lift state
   const [isRecognizing, setIsRecognizing] = useState(false);
+  const [instantLiftUri, setInstantLiftUri] = useState<string | null>(null);
+  const liftAnim = useRef(new Animated.Value(0)).current;
   const [statusHint, setStatusHint] = useState('Hold steady over any book page');
   const [scanError, setScanError] = useState<string | null>(null);
   const inFlightRef = useRef(false);
+
+  // Offline "My Living Library" + Omni Short Film state
+  const [savedPages, setSavedPages] = useState<ScannedPage3D[]>([]);
+  const [showLibrary, setShowLibrary] = useState(false);
+  const [isGeneratingFilm, setIsGeneratingFilm] = useState(false);
+  const [filmError, setFilmError] = useState<string | null>(null);
+  const [showFilm, setShowFilm] = useState(false);
 
   // Active 3D AR experience
   const [page3D, setPage3D] = useState<ScannedPage3D | null>(null);
@@ -101,6 +123,7 @@ export default function App() {
       setKeyDraft(k);
       setKeyLoaded(true);
     });
+    loadSavedLibrary().then(setSavedPages);
     return () => {
       stopAllVoice();
     };
@@ -148,6 +171,31 @@ export default function App() {
     [voiceEnabled, page3D, apiKey]
   );
 
+  const openPageExperience = useCallback(
+    (page: ScannedPage3D) => {
+      setInstantLiftUri(null);
+      setShowLibrary(false);
+      setShowFilm(false);
+      setFilmError(null);
+      setPage3D(page);
+      setVisualMode(page.preferredVisual || 'model3d');
+      setSelectedPartId(page.storyBeats?.[0]?.focusPartId || null);
+      setActiveBeatIndex(0);
+      setActiveMoodColor(page.storyBeats?.[0]?.moodColor || page.accentColor || '#38bdf8');
+      setExploded(false);
+      setArDeskMode(true);
+      setShowLabels(false);
+      setShowControls(false);
+      setShowAskInput(false);
+      setCaptionExpanded(false);
+      setSimSpeed(1.0);
+      setSimIntensity(0.75);
+      setMessages([{ id: `intro-${Date.now()}`, role: 'tutor', text: page.summary }]);
+      speak(page.summary, page, true);
+    },
+    [speak]
+  );
+
   const captureAndRecognize = useCallback(async () => {
     if (inFlightRef.current || !cameraRef.current || !apiKey.trim()) return;
     inFlightRef.current = true;
@@ -163,37 +211,68 @@ export default function App() {
       });
       if (!frame?.base64 || !frame?.uri) return;
 
+      // ZERO-WAIT INSTANT LIFT: immediately float the captured page off the camera while Gemini builds 3D!
+      setInstantLiftUri(frame.uri);
+      liftAnim.setValue(0);
+      Animated.spring(liftAnim, {
+        toValue: 1,
+        tension: 48,
+        friction: 8,
+        useNativeDriver: true,
+      }).start();
+
       const res = await autoDetectPageTo3D(frame.base64, frame.uri, apiKey);
       if (res.detected && res.page) {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-        setPage3D(res.page);
-        setVisualMode(res.page.preferredVisual || 'model3d');
-        setSelectedPartId(res.page.storyBeats?.[0]?.focusPartId || null);
-        setActiveBeatIndex(0);
-        setActiveMoodColor(res.page.storyBeats?.[0]?.moodColor || res.page.accentColor || '#38bdf8');
-        setExploded(false);
-        setArDeskMode(true);
-        setShowLabels(false);
-        setShowControls(false);
-        setShowAskInput(false);
-        setCaptionExpanded(false);
-        setSimSpeed(1.0);
-        setSimIntensity(0.75);
-        setMessages([{ id: `intro-${Date.now()}`, role: 'tutor', text: res.page.summary }]);
-        speak(res.page.summary, res.page, true);
+        const saved = await savePageToLibrary(res.page);
+        loadSavedLibrary().then(setSavedPages);
+        openPageExperience(saved);
       } else {
+        setInstantLiftUri(null);
         setStatusHint(res.hint || 'Aim at a book page & hold steady');
       }
     } catch (err: any) {
+      setInstantLiftUri(null);
       setScanError(err?.message || 'Recognition error — check API key or quota.');
     } finally {
       inFlightRef.current = false;
       setIsRecognizing(false);
     }
-  }, [apiKey, speak]);
+  }, [apiKey, liftAnim, openPageExperience]);
+
+  const handleAnimateFilm = async () => {
+    if (!page3D || isGeneratingFilm) return;
+    setFilmError(null);
+    if (page3D.videoUri) {
+      setShowFilm(true);
+      setShowControls(false);
+      return;
+    }
+    setIsGeneratingFilm(true);
+    setShowControls(false);
+    try {
+      const videoUri = await generatePageShortFilm(page3D, apiKey);
+      await attachVideoToSavedPage(page3D.id, videoUri);
+      const updated = { ...page3D, videoUri };
+      setPage3D(updated);
+      loadSavedLibrary().then(setSavedPages);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      setShowFilm(true);
+    } catch (err: any) {
+      setFilmError(err?.message || 'Could not generate short film.');
+    } finally {
+      setIsGeneratingFilm(false);
+    }
+  };
 
   const watchEnabled = Boolean(
-    permission?.granted && cameraReady && keyLoaded && apiKey.trim() && !page3D && !showKeyModal
+    permission?.granted &&
+      cameraReady &&
+      keyLoaded &&
+      apiKey.trim() &&
+      !page3D &&
+      !showKeyModal &&
+      !showLibrary
   );
   const stability = usePageStabilityTrigger(watchEnabled, captureAndRecognize);
 
@@ -345,8 +424,8 @@ export default function App() {
         />
       )}
 
-      {/* Full-bleed 4x MSAA Interactive 3D AR Stage */}
-      {page3D && (
+      {/* Full-bleed 4x MSAA Interactive 3D AR Stage (or Omni Short Film overlay) */}
+      {page3D && !showFilm && (
         <Living3DView
           page={page3D}
           visualMode={visualMode}
@@ -363,6 +442,51 @@ export default function App() {
           moodColor={activeMoodColor}
           beatIndex={activeBeatIndex}
         />
+      )}
+
+      {/* Story Page -> Short Animated Film Player (Gemini Omni 1.2 Flash) */}
+      {page3D && showFilm && page3D.videoUri && (
+        <FloatingFilmCard
+          videoUri={page3D.videoUri}
+          accentColor={activeMoodColor}
+          onClose={() => setShowFilm(false)}
+        />
+      )}
+
+      {/* Zero-Wait Instant Lift Holographic Preview while Gemini analyzes */}
+      {!page3D && instantLiftUri && (
+        <View style={styles.instantLiftWrap} pointerEvents="none">
+          <Animated.View
+            style={[
+              styles.instantLiftCard,
+              {
+                opacity: liftAnim,
+                transform: [
+                  { perspective: 900 },
+                  {
+                    translateY: liftAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [90, -24],
+                    }),
+                  },
+                  {
+                    scale: liftAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [0.78, 1],
+                    }),
+                  },
+                  { rotateX: '10deg' },
+                ],
+              },
+            ]}
+          >
+            <Image source={{ uri: instantLiftUri }} style={styles.instantLiftImg} resizeMode="cover" />
+            <View style={styles.instantLiftBadge}>
+              <ActivityIndicator size="small" color="#38bdf8" />
+              <Text style={styles.instantLiftText}>Sculpting 3D & Voice…</Text>
+            </View>
+          </Animated.View>
+        </View>
       )}
 
       {/* Minimalist Floating Top Bar */}
@@ -397,10 +521,12 @@ export default function App() {
           </>
         ) : (
           <>
-            <View style={styles.brandCapsule}>
-              <Sparkles size={14} color="#38bdf8" />
-              <Text style={styles.brandText}>LivingPage</Text>
-            </View>
+            <TouchableOpacity style={styles.brandCapsule} onPress={() => setShowLibrary(true)}>
+              <BookMarked size={14} color="#38bdf8" />
+              <Text style={styles.brandText}>
+                Library{savedPages.length > 0 ? ` (${savedPages.length})` : ''}
+              </Text>
+            </TouchableOpacity>
 
             <TouchableOpacity
               style={[styles.keyCapsule, apiKey ? styles.keyCapsuleReady : null]}
@@ -492,6 +618,21 @@ export default function App() {
                   <Tag size={14} color="#fff" />
                   <Text style={styles.popChipText}>Labels</Text>
                 </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.popChip, showFilm ? styles.popChipActive : null]}
+                  onPress={handleAnimateFilm}
+                  disabled={isGeneratingFilm}
+                >
+                  {isGeneratingFilm ? (
+                    <ActivityIndicator size="small" color="#38bdf8" />
+                  ) : (
+                    <Film size={14} color="#c084fc" />
+                  )}
+                  <Text style={styles.popChipText}>
+                    {isGeneratingFilm ? 'Animating…' : page3D.videoUri ? 'Play Film' : 'Short Film'}
+                  </Text>
+                </TouchableOpacity>
               </View>
 
               <View style={styles.popRow}>
@@ -560,6 +701,17 @@ export default function App() {
               >
                 <Send size={15} color="#fff" />
               </TouchableOpacity>
+            </View>
+          )}
+
+          {/* Film Generation Status / Error */}
+          {(isGeneratingFilm || filmError) && (
+            <View style={styles.captionCard}>
+              <Text style={styles.captionText}>
+                {isGeneratingFilm
+                  ? 'Creating short animated film with Gemini Omni 1.2 Flash…'
+                  : filmError}
+              </Text>
             </View>
           )}
 
@@ -655,6 +807,59 @@ export default function App() {
           </View>
         </View>
       )}
+
+      {/* Offline "My Living Library" Modal */}
+      <Modal visible={showLibrary} transparent animationType="slide">
+        <View style={styles.modalBackdrop}>
+          <View style={styles.libraryCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>My Living Library</Text>
+              <TouchableOpacity onPress={() => setShowLibrary(false)}>
+                <X size={20} color="#94a3b8" />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.modalDesc}>
+              Every page you scan is cached offline — tap any page to replay its 3D AR simulation & voice with zero API calls.
+            </Text>
+            {savedPages.length === 0 ? (
+              <View style={styles.emptyLib}>
+                <BookMarked size={28} color="#475569" />
+                <Text style={styles.emptyLibText}>No scanned pages yet. Point your camera at any book!</Text>
+              </View>
+            ) : (
+              <ScrollView style={{ maxHeight: 420 }} contentContainerStyle={styles.libList}>
+                {savedPages.map((item) => (
+                  <TouchableOpacity
+                    key={item.id}
+                    style={styles.libItem}
+                    onPress={() => openPageExperience(item)}
+                  >
+                    <Image source={{ uri: item.photoUri }} style={styles.libThumb} />
+                    <View style={styles.libMeta}>
+                      <Text style={styles.libTitle} numberOfLines={1}>
+                        {item.title}
+                      </Text>
+                      <Text style={styles.libSub} numberOfLines={1}>
+                        {item.voicePersona.toUpperCase()}
+                        {item.videoUri ? ' · FILM READY' : ''}
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      style={styles.libDelBtn}
+                      onPress={async () => {
+                        const next = await deleteSavedPage(item.id);
+                        setSavedPages(next);
+                      }}
+                    >
+                      <Trash2 size={16} color="#94a3b8" />
+                    </TouchableOpacity>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            )}
+          </View>
+        </View>
+      </Modal>
 
       {/* Gemini API Key Modal */}
       <Modal visible={showKeyModal} transparent animationType="fade">
@@ -999,4 +1204,74 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 14,
   },
+
+  /* Zero-Wait Instant Lift Holographic Preview */
+  instantLiftWrap: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 32,
+  },
+  instantLiftCard: {
+    width: 245,
+    height: 315,
+    borderRadius: 22,
+    borderWidth: 2,
+    borderColor: '#38bdf8',
+    overflow: 'hidden',
+    backgroundColor: '#090d16',
+    shadowColor: '#38bdf8',
+    shadowOpacity: 0.55,
+    shadowRadius: 28,
+    shadowOffset: { width: 0, height: 12 },
+  },
+  instantLiftImg: { width: '100%', height: '100%' },
+  instantLiftBadge: {
+    position: 'absolute',
+    bottom: 12,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(10,14,23,0.85)',
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.5)',
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 99,
+  },
+  instantLiftText: { color: '#e0f2fe', fontSize: 12, fontWeight: '700' },
+
+  /* Offline Living Library Modal */
+  libraryCard: {
+    width: '100%',
+    backgroundColor: '#111622',
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
+    padding: 20,
+    gap: 12,
+  },
+  emptyLib: { alignItems: 'center', paddingVertical: 32, gap: 10 },
+  emptyLibText: { color: '#64748b', fontSize: 13.5, textAlign: 'center' },
+  libList: { gap: 10 },
+  libItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: 'rgba(255,255,255,0.05)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+    borderRadius: 14,
+    padding: 8,
+  },
+  libThumb: { width: 52, height: 64, borderRadius: 8, backgroundColor: '#1e293b' },
+  libMeta: { flex: 1, gap: 3 },
+  libTitle: { color: '#fff', fontSize: 14, fontWeight: '700' },
+  libSub: { color: '#38bdf8', fontSize: 11, fontWeight: '700', letterSpacing: 0.4 },
+  libDelBtn: { padding: 8 },
 });

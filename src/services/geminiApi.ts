@@ -235,6 +235,8 @@ Return strictly valid JSON matching the schema.`;
   return {
     detected: true,
     page: {
+      id: `page_${Date.now()}`,
+      savedAt: Date.now(),
       title: parsed.title || 'Living Page',
       subtitle: parsed.subtitle || '3D Scene',
       mode: parsed.mode || 'educational',
