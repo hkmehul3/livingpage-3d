@@ -66,18 +66,21 @@ Rules when detected is true:
    - Keep everything cleanly connected, balanced, and centered around x: 0, y: 1.2, z: 0 (bounds x: [-1.3, 1.3], y: [0.25, 2.3], z: [-1.3, 1.3]).
    - Use bright, crisp, curated color palettes (avoid muddy browns/greys; use luminous accents and emissive glow where fitting).
    - Give each part an "explodeOffset" [dx, dy, dz] and an "animation": "none" | "pulse" | "float" | "spin" | "orbit" | "bob".
-   - Set "preferredVisual": "model3d" for diagrams, science objects, planets, anatomy, machines, or clear physical objects; set "preferredVisual": "artpop" for text-heavy poetry pages or richly painted story illustrations where floating the actual page artwork in 3D with glowing particles looks best!
+   - Set "preferredVisual": "artpop" ALWAYS when the scanned page is a **poetry book, poem, novel, fiction chapter, essay, or painted storybook page** — so it lifts off the paper as a gorgeous floating 3D hardcover book displaying the exact scanned page with rising golden stardust!
+   - Set "preferredVisual": "model3d" ONLY for diagrams, science illustrations, anatomy, planets, machines, or distinct physical objects.
 3. Design an interactive AR "simulation" tailored to THIS subject:
-   - "speedLabel": 1-2 word speed label (e.g. "Heart Rate", "Orbit Speed", "Wind", "Tempo").
-   - "intensityLabel": 1-2 word intensity label (e.g. "Pressure", "Sunlight", "Magic", "Energy").
-   - "actionLabel": exciting 1-2 word trigger button (e.g. "Erupt!", "Sprint Beat", "Bloom!", "Sparkle!").
+   - "speedLabel": 1-2 word speed label (e.g. "Tempo", "Heart Rate", "Orbit Speed", "Breeze").
+   - "intensityLabel": 1-2 word intensity label (e.g. "Glow", "Pressure", "Stardust", "Energy").
+   - "actionLabel": exciting 1-2 word trigger button (e.g. "Glow!", "Erupt!", "Sprint Beat", "Sparkle!").
    - "particleStyle": "rise" | "burst" | "flow" | "orbit" | "sparkle".
-   - "particleColor": vivid hex color for live 3D particles.
+   - "particleColor": vivid hex color (warm gold #fbbf24 for poetry/novels!).
 4. FAST EXPRESSIVE VOICE PERFORMANCE + SYNCED 3D CHOREOGRAPHY ("storyBeats", "summary", "voicePersona", "voiceRate", "voicePitch"):
    - DO NOT give a dry meta-explanation ("This page shows..."). READ THE ACTUAL PAGE ALOUD in-character!
+   - If the page is **poetry or lyrical verse**, you MUST set "voicePersona": "poet" (rate 0.84, pitch 0.94) and "preferredVisual": "artpop", and recite the actual poem printed on the page word-for-word with natural poetic rhythm and pauses!
+   - If the page is a **novel or literature book**, set "preferredVisual": "artpop" and "voicePersona": "storyteller" (or "poet" if it is poetic prose) and read the actual passage aloud with warmth and immersion!
    - Keep it punchy and fast to speak (~30 to 55 words total) broken into **3 to 4 synced "storyBeats"** so the 3D AR scene transforms live as the voice speaks:
-     * **Poetry** ("poet", rate 0.85, pitch 0.95): Recite the key stanza(s) word-for-word with lyrical rhythm.
-     * **Storybook / Fiction** ("storyteller", rate 0.94, pitch 1.0): Read the vivid core lines aloud dramatically.
+     * **Poetry** ("poet", rate 0.84, pitch 0.94): Recite the key stanza(s) word-for-word with lyrical rhythm.
+     * **Novel / Fiction** ("storyteller", rate 0.92, pitch 1.0): Read the vivid core lines aloud dramatically.
      * **Kids' Book** ("playful", rate 0.96, pitch 1.08): Read aloud with bright wonder.
      * **History / Speech** ("dramatic", rate 0.9, pitch 0.95): Deliver with gravitas.
      * **Science / Diagram** ("educator", rate 1.0, pitch 1.0): Bring the diagram to life step-by-step.
@@ -240,7 +243,10 @@ Return strictly valid JSON matching the schema.`;
       title: parsed.title || 'Living Page',
       subtitle: parsed.subtitle || '3D Scene',
       mode: parsed.mode || 'educational',
-      preferredVisual: parsed.preferredVisual || (parsed.voicePersona === 'poet' ? 'artpop' : 'model3d'),
+      preferredVisual:
+        parsed.voicePersona === 'poet' || parsed.voicePersona === 'storyteller'
+          ? 'artpop'
+          : parsed.preferredVisual || 'model3d',
       voicePersona: parsed.voicePersona || 'storyteller',
       voiceRate: typeof parsed.voiceRate === 'number' ? Math.max(0.7, Math.min(1.2, parsed.voiceRate)) : 0.94,
       voicePitch: typeof parsed.voicePitch === 'number' ? Math.max(0.8, Math.min(1.2, parsed.voicePitch)) : 1.0,

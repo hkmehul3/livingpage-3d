@@ -426,26 +426,73 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
     }
     pivot.add(modelRoot);
 
-    // 2. CRISP HOLOGRAPHIC BOOK-ART POP-OUT DIORAMA (actual scanned artwork floating in 3D!)
+    // 2. 3D FLOATING POETRY / NOVEL BOOK (hardcover binding, stacked cream pages, gold ribbon & scanned page!)
     const artPopGroup = new THREE.Group();
-    const glassBacking = new THREE.Mesh(
-      new THREE.BoxGeometry(1.78, 2.26, 0.07),
+    const isPoetBook = page.voicePersona === 'poet';
+    const coverHex = isPoetBook ? 0x3b1d2a : 0x1e293b; // Deep burgundy leather for poetry, midnight navy for novels
+
+    // Hardcover back board
+    const hardCover = new THREE.Mesh(
+      new THREE.BoxGeometry(1.92, 2.42, 0.08),
       new THREE.MeshPhongMaterial({
-        color: 0x0f172a,
-        specular: 0xffffff,
-        shininess: 100,
-        emissive: accentColor,
-        emissiveIntensity: 0.18,
+        color: coverHex,
+        specular: 0xfde68a,
+        shininess: 48,
       })
     );
-    const borderGlow = new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.BoxGeometry(1.81, 2.29, 0.085)),
-      new THREE.LineBasicMaterial({ color: accentColor, transparent: true, opacity: 0.85 })
+    hardCover.position.z = -0.09;
+
+    // Rounded leather spine on the left edge
+    const spine = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.11, 0.11, 2.42, 20),
+      new THREE.MeshPhongMaterial({
+        color: coverHex,
+        specular: 0xfde68a,
+        shininess: 55,
+      })
     );
+    spine.position.set(-0.95, 0, -0.02);
+
+    // Warm stacked parchment page block
+    const pageBlock = new THREE.Mesh(
+      new THREE.BoxGeometry(1.78, 2.28, 0.14),
+      new THREE.MeshPhongMaterial({
+        color: 0xf5ebd6,
+        specular: 0xffffff,
+        shininess: 22,
+      })
+    );
+    pageBlock.position.set(0.02, 0, 0.0);
+
+    // Gold-foil trim accent frame
+    const borderGlow = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(1.94, 2.44, 0.22)),
+      new THREE.LineBasicMaterial({
+        color: isPoetBook ? 0xfbbf24 : accentColor,
+        transparent: true,
+        opacity: 0.78,
+      })
+    );
+    borderGlow.position.z = -0.01;
+
+    // Crimson/gold silk bookmark ribbon hanging gracefully below the book
+    const ribbon = new THREE.Mesh(
+      new THREE.BoxGeometry(0.11, 0.48, 0.015),
+      new THREE.MeshPhongMaterial({
+        color: isPoetBook ? 0xe11d48 : 0xf59e0b,
+        emissive: isPoetBook ? 0x881337 : 0x78350f,
+        emissiveIntensity: 0.35,
+      })
+    );
+    ribbon.position.set(0.35, -1.32, 0.05);
+    ribbon.rotation.z = 0.08;
+
+    // The user's actual scanned poetry/novel page printed crisply on the front face!
     const artPlaneMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
-    const artPlane = new THREE.Mesh(new THREE.PlaneGeometry(1.68, 2.16), artPlaneMat);
-    artPlane.position.z = 0.042;
-    artPopGroup.add(glassBacking, borderGlow, artPlane);
+    const artPlane = new THREE.Mesh(new THREE.PlaneGeometry(1.72, 2.22), artPlaneMat);
+    artPlane.position.set(0.02, 0, 0.075);
+
+    artPopGroup.add(hardCover, spine, pageBlock, borderGlow, ribbon, artPlane);
     artPopGroup.position.y = 1.38;
     artPopGroup.visible = false;
     pivot.add(artPopGroup);
@@ -565,6 +612,7 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
 
       artPopGroup.position.y = 1.38 + Math.sin(simTime * 1.4) * 0.055;
       artPopGroup.scale.setScalar(userScaleRef.current);
+      ribbon.rotation.z = 0.08 + Math.sin(simTime * 2.2) * 0.07;
 
       if (st.autoSpin) {
         rotationRef.current.y += dt * 0.38 * st.simSpeed;

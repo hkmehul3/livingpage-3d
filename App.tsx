@@ -596,7 +596,7 @@ export default function App() {
                     <Box size={14} color="#fff" />
                   )}
                   <Text style={styles.popChipText}>
-                    {visualMode === 'model3d' ? 'Art Pop-Out' : '3D Model'}
+                    {visualMode === 'model3d' ? '3D Book' : '3D Model'}
                   </Text>
                 </TouchableOpacity>
 
