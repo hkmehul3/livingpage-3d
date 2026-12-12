@@ -253,6 +253,14 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
   };
 
   const handleContextCreate = async (gl: ExpoWebGLRenderingContext) => {
+    // Silence noisy expo-gl warning for unsupported WebGL-only pixelStorei params
+    const origPixelStorei = gl.pixelStorei.bind(gl);
+    gl.pixelStorei = (pname: number, param: number | boolean) => {
+      if (pname === gl.UNPACK_ALIGNMENT || pname === gl.PACK_ALIGNMENT) {
+        origPixelStorei(pname, param);
+      }
+    };
+
     let bufW = gl.drawingBufferWidth;
     let bufH = gl.drawingBufferHeight;
     const renderer = new Renderer({ gl, alpha: true, antialias: true });
