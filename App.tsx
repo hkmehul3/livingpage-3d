@@ -43,7 +43,7 @@ import {
   X,
   Zap,
 } from 'lucide-react-native';
-import { ArVisualMode, ScannedPage3D, TutorMessage } from './src/types';
+import { ArVisualMode, ScannedPage3D, SpatialMode, TutorMessage } from './src/types';
 import { autoDetectPageTo3D, askPageTutor, askPageTutorWithAudio } from './src/services/geminiApi';
 import { loadApiKey, saveApiKey } from './src/services/storage';
 import {
@@ -95,7 +95,7 @@ export default function App() {
   const [selectedPartId, setSelectedPartId] = useState<string | null>(null);
   const [exploded, setExploded] = useState(false);
   const [autoSpin, setAutoSpin] = useState(true);
-  const [arDeskMode, setArDeskMode] = useState(true);
+  const [spatialMode, setSpatialMode] = useState<SpatialMode>('vr');
   const [showLabels, setShowLabels] = useState(false);
   const [simSpeed, setSimSpeed] = useState(1.0);
   const [simIntensity, setSimIntensity] = useState(0.75);
@@ -183,7 +183,7 @@ export default function App() {
       setActiveBeatIndex(0);
       setActiveMoodColor(page.storyBeats?.[0]?.moodColor || page.accentColor || '#38bdf8');
       setExploded(false);
-      setArDeskMode(true);
+      setSpatialMode('vr');
       setShowLabels(false);
       setShowControls(false);
       setShowAskInput(false);
@@ -414,8 +414,8 @@ export default function App() {
     >
       <StatusBar style="light" />
 
-      {/* Always-live rear camera */}
-      {(!page3D || arDeskMode) && (
+      {/* Live rear camera (always active for scanning, or in Desk AR mode) */}
+      {(!page3D || spatialMode === 'ar') && (
         <CameraView
           ref={cameraRef}
           style={styles.fill}
@@ -424,16 +424,16 @@ export default function App() {
         />
       )}
 
-      {/* Full-bleed 4x MSAA Interactive 3D AR Stage (or Omni Short Film overlay) */}
+      {/* Full-bleed 4x MSAA Interactive 3D VR / AR Stage */}
       {page3D && !showFilm && (
         <Living3DView
           page={page3D}
           visualMode={visualMode}
+          spatialMode={spatialMode}
           selectedPartId={selectedPartId}
           onTapPart={handleSelectPart}
           exploded={exploded}
           autoSpin={autoSpin}
-          transparentBg={arDeskMode}
           showLabels={showLabels}
           simSpeed={simSpeed}
           simIntensity={simIntensity}
@@ -663,11 +663,16 @@ export default function App() {
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={[styles.popChip, arDeskMode ? styles.popChipActive : null]}
-                  onPress={() => setArDeskMode((v) => !v)}
+                  style={[styles.popChip, spatialMode !== 'ar' ? styles.popChipActive : null]}
+                  onPress={() => {
+                    Haptics.selectionAsync().catch(() => {});
+                    setSpatialMode((m) => (m === 'vr' ? 'stereo' : m === 'stereo' ? 'ar' : 'vr'));
+                  }}
                 >
                   <Eye size={14} color="#fff" />
-                  <Text style={styles.popChipText}>{arDeskMode ? 'AR' : 'Studio'}</Text>
+                  <Text style={styles.popChipText}>
+                    {spatialMode === 'vr' ? 'VR 360°' : spatialMode === 'stereo' ? 'Stereo VR' : 'Desk AR'}
+                  </Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -769,6 +774,17 @@ export default function App() {
                 <Text style={styles.dockPrimaryText}>{page3D.simulation.actionLabel}</Text>
               </TouchableOpacity>
             )}
+
+            {/* One-Tap Spatial Mode Switcher: VR 360° / Stereo VR / Desk AR */}
+            <TouchableOpacity
+              style={[styles.dockIconBtn, spatialMode !== 'ar' ? styles.dockIconBtnActive : null]}
+              onPress={() => {
+                Haptics.selectionAsync().catch(() => {});
+                setSpatialMode((m) => (m === 'vr' ? 'ar' : m === 'ar' ? 'stereo' : 'vr'));
+              }}
+            >
+              <Eye size={17} color="#e2e8f0" />
+            </TouchableOpacity>
 
             {/* Replay Audio + Synced AR Performance */}
             {!isSpeaking && (

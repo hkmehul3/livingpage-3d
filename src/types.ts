@@ -15,6 +15,7 @@ export type ParticleStyle = 'rise' | 'burst' | 'flow' | 'orbit' | 'sparkle';
 export type SceneAction = 'none' | 'explode' | 'assemble';
 export type VoicePersona = 'poet' | 'storyteller' | 'educator' | 'dramatic' | 'playful';
 export type ArVisualMode = 'model3d' | 'artpop';
+export type SpatialMode = 'ar' | 'vr' | 'stereo';
 
 export interface BlueprintShape {
   type: PrimitiveType;

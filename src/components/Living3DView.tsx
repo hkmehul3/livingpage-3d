@@ -2,17 +2,18 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { LayoutChangeEvent, PanResponder, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { GLView, ExpoWebGLRenderingContext } from 'expo-gl';
 import { Renderer, TextureLoader } from 'expo-three';
+import { Gyroscope } from 'expo-sensors';
 import * as THREE from 'three';
-import { ArVisualMode, BlueprintShape, GeneratedPart, ProjectedLabel, ScannedPage3D } from '../types';
+import { ArVisualMode, BlueprintShape, GeneratedPart, ProjectedLabel, ScannedPage3D, SpatialMode } from '../types';
 
 interface Living3DViewProps {
   page: ScannedPage3D;
   visualMode: ArVisualMode;
+  spatialMode: SpatialMode;
   selectedPartId: string | null;
   onTapPart: (partId: string) => void;
   exploded: boolean;
   autoSpin: boolean;
-  transparentBg: boolean;
   showLabels: boolean;
   simSpeed: number;
   simIntensity: number;
@@ -67,11 +68,11 @@ function createGeometry(sh: BlueprintShape): THREE.BufferGeometry {
 export const Living3DView: React.FC<Living3DViewProps> = ({
   page,
   visualMode,
+  spatialMode,
   selectedPartId,
   onTapPart,
   exploded,
   autoSpin,
-  transparentBg,
   showLabels,
   simSpeed,
   simIntensity,
@@ -84,8 +85,9 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
   const rafRef = useRef<number>(0);
   const viewSizeRef = useRef({ width: 390, height: 844 });
 
-  // Multi-touch AR transform state
+  // Multi-touch + Gyroscope VR look state
   const rotationRef = useRef({ x: 0.18, y: 0.35 });
+  const gyroLookRef = useRef({ pitch: 0, yaw: 0 });
   const dragStartRef = useRef({ x: 0, y: 0 });
   const userScaleRef = useRef(1.0);
   const panOffsetRef = useRef({ x: 0, y: 0 });
@@ -110,7 +112,7 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
     selectedPartId,
     exploded,
     autoSpin,
-    transparentBg,
+    spatialMode,
     showLabels,
     simSpeed,
     simIntensity,
@@ -122,7 +124,7 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
     selectedPartId,
     exploded,
     autoSpin,
-    transparentBg,
+    spatialMode,
     showLabels,
     simSpeed,
     simIntensity,
@@ -130,6 +132,22 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
     isSpeaking,
     onTapPart,
   };
+
+  // Real-time Gyroscope head-tracking in VR / Stereo VR mode!
+  useEffect(() => {
+    if (spatialMode === 'ar') {
+      gyroLookRef.current = { pitch: 0, yaw: 0 };
+      return;
+    }
+    Gyroscope.setUpdateInterval(32);
+    const sub = Gyroscope.addListener(({ x, y }) => {
+      gyroLookRef.current.yaw = clamp(gyroLookRef.current.yaw + y * 0.025, -0.85, 0.85);
+      gyroLookRef.current.pitch = clamp(gyroLookRef.current.pitch + x * 0.025, -0.45, 0.45);
+    });
+    return () => {
+      sub.remove();
+    };
+  }, [spatialMode]);
 
   useEffect(() => {
     try {
@@ -305,6 +323,87 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
 
     const pivot = new THREE.Group();
     scene.add(pivot);
+
+    // =========================================================================
+    // IMMERSIVE 360° VR ENVIRONMENT (Visible in 'vr' & 'stereo' modes!)
+    // =========================================================================
+    const vrWorld = new THREE.Group();
+    scene.add(vrWorld);
+
+    // 1. Deep Starfield Sky Dome (260 luminous stars surrounding the user in 360°)
+    const starCount = 260;
+    const starPositions = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      const r = 14 + Math.random() * 14;
+      starPositions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      starPositions[i * 3 + 1] = Math.abs(r * Math.cos(phi)) - 1.5;
+      starPositions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+    const starMat = new THREE.PointsMaterial({
+      color: 0xe0f2fe,
+      size: 0.14,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const starField = new THREE.Points(starGeo, starMat);
+    vrWorld.add(starField);
+
+    // 2. Glowing Spatial Holodeck Floor Grid & Horizon Halo
+    const floorGrid = new THREE.GridHelper(28, 36, accentColor.getHex(), 0x1e293b);
+    floorGrid.position.y = -0.35;
+    vrWorld.add(floorGrid);
+
+    const horizonRing = new THREE.Mesh(
+      new THREE.RingGeometry(4.2, 4.35, 72),
+      new THREE.MeshBasicMaterial({
+        color: accentColor,
+        transparent: true,
+        opacity: 0.32,
+        side: THREE.DoubleSide,
+      })
+    );
+    horizonRing.rotation.x = -Math.PI / 2;
+    horizonRing.position.y = -0.32;
+    vrWorld.add(horizonRing);
+
+    // 3. Ethereal Volumetric Light Cone rising from the pedestal
+    const beamCone = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.55, 0.85, 3.6, 32, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: accentColor,
+        transparent: true,
+        opacity: 0.08,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    beamCone.position.y = 1.65;
+    vrWorld.add(beamCone);
+
+    // 4. Floating Depth Orbs around the user for true 3D VR parallax
+    const ambientOrbs: { mesh: THREE.Mesh; angle: number; radius: number; y: number; speed: number }[] = [];
+    const orbGeo = new THREE.SphereGeometry(0.11, 14, 14);
+    const orbMat = new THREE.MeshBasicMaterial({
+      color: accentColor,
+      transparent: true,
+      opacity: 0.42,
+    });
+    for (let i = 0; i < 16; i++) {
+      const orb = new THREE.Mesh(orbGeo, orbMat);
+      const a = (i / 16) * Math.PI * 2;
+      const rad = 3.2 + (i % 4) * 1.4;
+      const oy = 0.4 + (i % 5) * 0.65;
+      orb.position.set(Math.cos(a) * rad, oy, Math.sin(a) * rad);
+      vrWorld.add(orb);
+      ambientOrbs.push({ mesh: orb, angle: a, radius: rad, y: oy, speed: 0.12 + (i % 3) * 0.06 });
+    }
+
+    const stereoCam = new THREE.StereoCamera();
+    stereoCam.eyeSep = 0.064;
 
     // Sleek layered glowing AR pedestal rings + subtle contact shadow disc
     const pedestal = new THREE.Group();
@@ -574,11 +673,14 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
       );
       simTime += dt * effectiveSpeed;
 
-      // Smoothly morph AR lighting, pedestal ring, art border, and particles to match the voice's mood!
+      // Smoothly morph AR & VR lighting, pedestal ring, art border, and particles to match the voice's mood!
       const lerpAlpha = Math.min(1, dt * 3.5);
       underGlow.color.lerp(targetMoodRef.current, lerpAlpha);
       (outerRing.material as THREE.MeshBasicMaterial).color.lerp(targetMoodRef.current, lerpAlpha);
       (borderGlow.material as THREE.LineBasicMaterial).color.lerp(targetMoodRef.current, lerpAlpha);
+      (horizonRing.material as THREE.MeshBasicMaterial).color.lerp(targetMoodRef.current, lerpAlpha);
+      (beamCone.material as THREE.MeshBasicMaterial).color.lerp(targetMoodRef.current, lerpAlpha);
+      orbMat.color.lerp(targetMoodRef.current, lerpAlpha);
       pMat.color.lerp(targetMoodRef.current, lerpAlpha);
 
       // Smoothly turn scene as new voice beats arrive
@@ -600,7 +702,31 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
         renderer.setSize(bufW, bufH, false);
       }
 
-      renderer.setClearColor(st.transparentBg ? 0x000000 : 0x080c14, st.transparentBg ? 0 : 1);
+      const isVr = st.spatialMode === 'vr' || st.spatialMode === 'stereo';
+      vrWorld.visible = isVr;
+      renderer.setClearColor(isVr ? 0x050814 : 0x000000, isVr ? 1 : 0);
+
+      // Animate 360° VR world & apply Gyroscope head-tracking parallax
+      if (isVr) {
+        starField.rotation.y = simTime * 0.015;
+        ambientOrbs.forEach((o, i) => {
+          const a = o.angle + simTime * o.speed;
+          o.mesh.position.set(
+            Math.cos(a) * o.radius,
+            o.y + Math.sin(simTime * 1.2 + i) * 0.22,
+            Math.sin(a) * o.radius
+          );
+        });
+        const baseZ = bufW / Math.max(1, bufH) < 0.75 ? clamp(3.35 / (bufW / Math.max(1, bufH)), 4.4, 6.2) : 4.2;
+        camera.position.x = Math.sin(gyroLookRef.current.yaw) * 1.45;
+        camera.position.y = 1.55 + Math.sin(gyroLookRef.current.pitch) * 0.85;
+        camera.position.z = baseZ;
+        camera.lookAt(0, 0.82, 0);
+      } else {
+        camera.position.x = 0;
+        camera.position.y = 1.55;
+        camera.lookAt(0, 0.78, 0);
+      }
 
       modelRoot.visible = st.visualMode === 'model3d';
       artPopGroup.visible = st.visualMode === 'artpop';
@@ -713,7 +839,29 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
       outerRing.scale.setScalar(ringPulse);
       innerRing.scale.setScalar(userScaleRef.current);
 
-      renderer.render(scene, camera);
+      if (st.spatialMode === 'stereo') {
+        // True side-by-side binocular Stereoscopic VR rendering for headsets!
+        scene.updateMatrixWorld();
+        camera.updateMatrixWorld();
+        stereoCam.aspect = (bufW / 2) / Math.max(1, bufH);
+        stereoCam.update(camera);
+        renderer.setScissorTest(true);
+
+        renderer.setScissor(0, 0, Math.floor(bufW / 2), bufH);
+        renderer.setViewport(0, 0, Math.floor(bufW / 2), bufH);
+        renderer.render(scene, stereoCam.cameraL);
+
+        renderer.setScissor(Math.floor(bufW / 2), 0, Math.ceil(bufW / 2), bufH);
+        renderer.setViewport(Math.floor(bufW / 2), 0, Math.ceil(bufW / 2), bufH);
+        renderer.render(scene, stereoCam.cameraR);
+
+        renderer.setScissorTest(false);
+        renderer.setViewport(0, 0, bufW, bufH);
+      } else {
+        renderer.setScissorTest(false);
+        renderer.setViewport(0, 0, bufW, bufH);
+        renderer.render(scene, camera);
+      }
       gl.endFrameEXP();
 
       // Project crisp non-overlapping AR labels every 5 frames
