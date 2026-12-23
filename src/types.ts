@@ -16,6 +16,7 @@ export type SceneAction = 'none' | 'explode' | 'assemble';
 export type VoicePersona = 'poet' | 'storyteller' | 'educator' | 'dramatic' | 'playful';
 export type ArVisualMode = 'model3d' | 'artpop';
 export type SpatialMode = 'ar' | 'vr' | 'stereo';
+export type VrWorldTheme = 'twilight_forest' | 'cosmos' | 'candlelit_library' | 'enchanted_meadow';
 
 export interface BlueprintShape {
   type: PrimitiveType;
@@ -67,6 +68,7 @@ export interface ScannedPage3D {
   subtitle: string;
   mode: 'educational' | 'story';
   preferredVisual: ArVisualMode;
+  vrWorldTheme: VrWorldTheme;
   voicePersona: VoicePersona;
   voiceRate: number;
   voicePitch: number;

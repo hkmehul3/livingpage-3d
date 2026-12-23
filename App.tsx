@@ -31,6 +31,7 @@ import {
   MessageSquare,
   Mic,
   MicOff,
+  Radio,
   RefreshCw,
   Send,
   SlidersHorizontal,
@@ -44,7 +45,8 @@ import {
   Zap,
 } from 'lucide-react-native';
 import { ArVisualMode, ScannedPage3D, SpatialMode, TutorMessage } from './src/types';
-import { autoDetectPageTo3D, askPageTutor, askPageTutorWithAudio } from './src/services/geminiApi';
+import { autoDetectPageTo3D, askPageTutor, askPageTutorWithAudio, getBackendBaseUrl } from './src/services/geminiApi';
+import { MobileGeminiLiveClient } from './src/services/liveVoiceClient';
 import { loadApiKey, saveApiKey } from './src/services/storage';
 import {
   attachVideoToSavedPage,
@@ -109,10 +111,14 @@ export default function App() {
   const [showAskInput, setShowAskInput] = useState(false);
   const [captionExpanded, setCaptionExpanded] = useState(false);
 
-  // Expressive Gemini 3.8 TTS + Voice Mic state
+  // Expressive Gemini 3.8 TTS + Real-Time Gemini 3.8 Live WebSocket state
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
+  const [liveStatus, setLiveStatus] = useState<'idle' | 'connecting' | 'live' | 'error'>('idle');
+  const liveClientRef = useRef<MobileGeminiLiveClient | null>(null);
+  const backendUrl = getBackendBaseUrl();
+  const hasAuth = Boolean(apiKey.trim() || backendUrl);
   const [messages, setMessages] = useState<TutorMessage[]>([]);
   const [question, setQuestion] = useState('');
   const [isAsking, setIsAsking] = useState(false);
@@ -125,6 +131,7 @@ export default function App() {
     });
     loadSavedLibrary().then(setSavedPages);
     return () => {
+      liveClientRef.current?.disconnect();
       stopAllVoice();
     };
   }, []);
@@ -197,7 +204,7 @@ export default function App() {
   );
 
   const captureAndRecognize = useCallback(async () => {
-    if (inFlightRef.current || !cameraRef.current || !apiKey.trim()) return;
+    if (inFlightRef.current || !cameraRef.current || !hasAuth) return;
     inFlightRef.current = true;
     setIsRecognizing(true);
     setScanError(null);
@@ -269,7 +276,7 @@ export default function App() {
     permission?.granted &&
       cameraReady &&
       keyLoaded &&
-      apiKey.trim() &&
+      hasAuth &&
       !page3D &&
       !showKeyModal &&
       !showLibrary
@@ -308,6 +315,36 @@ export default function App() {
     [page3D, speak]
   );
 
+  const handleToggleLiveSession = async () => {
+    if (!page3D) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    if (liveStatus === 'live' || liveStatus === 'connecting') {
+      liveClientRef.current?.disconnect();
+      setLiveStatus('idle');
+      return;
+    }
+
+    await stopVoice();
+    const client = new MobileGeminiLiveClient();
+    liveClientRef.current = client;
+    await client.connect(page3D, apiKey, backendUrl, {
+      onStatus: (st) => setLiveStatus(st),
+      onTranscript: (role, text) => {
+        if (!text.trim()) return;
+        setMessages((prev) => [...prev, { id: `live-${Date.now()}-${Math.random()}`, role, text }]);
+      },
+      onHighlightPart: (partId) => setSelectedPartId(partId),
+      onSceneAction: (act) => {
+        if (act === 'explode') setExploded(true);
+        if (act === 'assemble') setExploded(false);
+      },
+      onTriggerBurst: () => {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
+        setActionPulse((c) => c + 1);
+      },
+    });
+  };
+
   const handleAsk = async (raw?: string) => {
     const q = (raw ?? question).trim();
     if (!q || !page3D || isAsking) return;
@@ -315,6 +352,11 @@ export default function App() {
     setShowAskInput(false);
     await stopVoice();
     setMessages((prev) => [...prev, { id: `u-${Date.now()}`, role: 'user', text: q }]);
+
+    if (liveStatus === 'live') {
+      liveClientRef.current?.sendText(q);
+      return;
+    }
 
     setIsAsking(true);
     try {
@@ -372,6 +414,8 @@ export default function App() {
   };
 
   const handleScanNextPage = async () => {
+    liveClientRef.current?.disconnect();
+    setLiveStatus('idle');
     await stopVoice();
     setPage3D(null);
     setSelectedPartId(null);
@@ -676,11 +720,17 @@ export default function App() {
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={[styles.popChip, autoSpin ? styles.popChipActive : null]}
-                  onPress={() => setAutoSpin((v) => !v)}
+                  style={[styles.popChip, liveStatus === 'live' ? styles.popChipActive : null]}
+                  onPress={handleToggleLiveSession}
                 >
-                  <Sparkles size={14} color="#fff" />
-                  <Text style={styles.popChipText}>Spin</Text>
+                  <Radio size={14} color={liveStatus === 'live' ? '#fff' : '#34d399'} />
+                  <Text style={styles.popChipText}>
+                    {liveStatus === 'live'
+                      ? 'End Live'
+                      : liveStatus === 'connecting'
+                      ? 'Connecting…'
+                      : 'Gemini Live'}
+                  </Text>
                 </TouchableOpacity>
               </View>
             </View>

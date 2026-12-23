@@ -3,6 +3,10 @@ import { ScannedPage3D, SceneAction, TutorMessage } from '../types';
 const INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1/interactions';
 const MODEL_CHAIN = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen'];
 
+export function getBackendBaseUrl(): string {
+  return (process.env.EXPO_PUBLIC_API_BASE_URL || '').trim().replace(/\/$/, '');
+}
+
 async function callWithFallback(bodyBuilder: (model: string) => Record<string, any>, apiKey: string) {
   let lastError = 'Gemini API request failed';
   for (const model of MODEL_CHAIN) {
@@ -68,6 +72,11 @@ Rules when detected is true:
    - Give each part an "explodeOffset" [dx, dy, dz] and an "animation": "none" | "pulse" | "float" | "spin" | "orbit" | "bob".
    - Set "preferredVisual": "artpop" ALWAYS when the scanned page is a **poetry book, poem, novel, fiction chapter, essay, or painted storybook page** — so it lifts off the paper as a gorgeous floating 3D hardcover book displaying the exact scanned page with rising golden stardust!
    - Set "preferredVisual": "model3d" ONLY for diagrams, science illustrations, anatomy, planets, machines, or distinct physical objects.
+   - Set "vrWorldTheme" to match the book's atmosphere:
+     * "twilight_forest" for poetry, nature, folklore, or outdoor stories
+     * "candlelit_library" for novels, literature, history, or philosophy
+     * "enchanted_meadow" for kids' picture books or fantasy
+     * "cosmos" for science, math, space, anatomy, or tech diagrams
 3. Design an interactive AR "simulation" tailored to THIS subject:
    - "speedLabel": 1-2 word speed label (e.g. "Tempo", "Heart Rate", "Orbit Speed", "Breeze").
    - "intensityLabel": 1-2 word intensity label (e.g. "Glow", "Pressure", "Stardust", "Energy").
@@ -95,142 +104,131 @@ Rules when detected is true:
 
 Return strictly valid JSON matching the schema.`;
 
-  const data = await callWithFallback(
-    (model) => ({
-      model,
-      input: [
-        {
-          type: 'user_input',
-          content: [
-            { type: 'text', text: prompt },
-            { type: 'image', data: cleanBase64, mime_type: 'image/jpeg' },
-          ],
-        },
-      ],
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
+  const pageSchema = {
+    type: 'object',
+    properties: {
+      detected: { type: 'boolean' },
+      hint: { type: 'string' },
+      title: { type: 'string' },
+      subtitle: { type: 'string' },
+      mode: { type: 'string', enum: ['educational', 'story'] },
+      preferredVisual: { type: 'string', enum: ['model3d', 'artpop'] },
+      vrWorldTheme: {
+        type: 'string',
+        enum: ['twilight_forest', 'cosmos', 'candlelit_library', 'enchanted_meadow'],
+      },
+      voicePersona: {
+        type: 'string',
+        enum: ['poet', 'storyteller', 'educator', 'dramatic', 'playful'],
+      },
+      voiceRate: { type: 'number' },
+      voicePitch: { type: 'number' },
+      summary: { type: 'string' },
+      storyBeats: {
+        type: 'array',
+        items: {
           type: 'object',
           properties: {
-            detected: { type: 'boolean' },
-            hint: { type: 'string' },
-            title: { type: 'string' },
-            subtitle: { type: 'string' },
-            mode: { type: 'string', enum: ['educational', 'story'] },
-            preferredVisual: { type: 'string', enum: ['model3d', 'artpop'] },
-            voicePersona: {
-              type: 'string',
-              enum: ['poet', 'storyteller', 'educator', 'dramatic', 'playful'],
-            },
-            voiceRate: { type: 'number' },
-            voicePitch: { type: 'number' },
-            summary: { type: 'string' },
-            storyBeats: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  text: { type: 'string' },
-                  focusPartId: { type: ['string', 'null'] },
-                  moodColor: { type: 'string' },
-                  exploded: { type: 'boolean' },
-                  triggerBurst: { type: 'boolean' },
-                },
-                required: ['text', 'focusPartId', 'moodColor', 'exploded', 'triggerBurst'],
-              },
-            },
-            accentColor: { type: 'string' },
-            simulation: {
-              type: 'object',
-              properties: {
-                speedLabel: { type: 'string' },
-                intensityLabel: { type: 'string' },
-                actionLabel: { type: 'string' },
-                particleStyle: {
-                  type: 'string',
-                  enum: ['rise', 'burst', 'flow', 'orbit', 'sparkle'],
-                },
-                particleColor: { type: 'string' },
-              },
-              required: ['speedLabel', 'intensityLabel', 'actionLabel', 'particleStyle', 'particleColor'],
-            },
-            parts: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  id: { type: 'string' },
-                  name: { type: 'string' },
-                  shortRole: { type: 'string' },
-                  explanation: { type: 'string' },
-                  funFact: { type: 'string' },
-                  explodeOffset: { type: 'array', items: { type: 'number' } },
-                  animation: {
-                    type: 'string',
-                    enum: ['none', 'pulse', 'float', 'spin', 'orbit', 'bob'],
-                  },
-                  shapes: {
-                    type: 'array',
-                    items: {
-                      type: 'object',
-                      properties: {
-                        type: {
-                          type: 'string',
-                          enum: [
-                            'sphere',
-                            'box',
-                            'cylinder',
-                            'cone',
-                            'torus',
-                            'capsule',
-                            'tube',
-                            'ring',
-                            'octahedron',
-                            'dodecahedron',
-                          ],
-                        },
-                        pos: { type: 'array', items: { type: 'number' } },
-                        scale: { type: 'array', items: { type: 'number' } },
-                        rot: { type: 'array', items: { type: 'number' } },
-                        color: { type: 'string' },
-                        emissive: { type: 'string' },
-                        emissiveIntensity: { type: 'number' },
-                        roughness: { type: 'number' },
-                        metalness: { type: 'number' },
-                        opacity: { type: 'number' },
-                        points: {
-                          type: 'array',
-                          items: { type: 'array', items: { type: 'number' } },
-                        },
-                        radius: { type: 'number' },
-                      },
-                      required: ['type', 'pos', 'scale', 'rot', 'color'],
-                    },
-                  },
-                },
-                required: [
-                  'id',
-                  'name',
-                  'shortRole',
-                  'explanation',
-                  'funFact',
-                  'explodeOffset',
-                  'animation',
-                  'shapes',
-                ],
-              },
-            },
-            suggestedQuestions: { type: 'array', items: { type: 'string' } },
+            text: { type: 'string' },
+            focusPartId: { type: ['string', 'null'] },
+            moodColor: { type: 'string' },
+            exploded: { type: 'boolean' },
+            triggerBurst: { type: 'boolean' },
           },
-          required: ['detected', 'hint'],
+          required: ['text', 'focusPartId', 'moodColor', 'exploded', 'triggerBurst'],
         },
       },
-    }),
-    apiKey
-  );
+      accentColor: { type: 'string' },
+      simulation: {
+        type: 'object',
+        properties: {
+          speedLabel: { type: 'string' },
+          intensityLabel: { type: 'string' },
+          actionLabel: { type: 'string' },
+          particleStyle: { type: 'string', enum: ['rise', 'burst', 'flow', 'orbit', 'sparkle'] },
+          particleColor: { type: 'string' },
+        },
+        required: ['speedLabel', 'intensityLabel', 'actionLabel', 'particleStyle', 'particleColor'],
+      },
+      parts: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            id: { type: 'string' },
+            name: { type: 'string' },
+            shortRole: { type: 'string' },
+            explanation: { type: 'string' },
+            funFact: { type: 'string' },
+            explodeOffset: { type: 'array', items: { type: 'number' } },
+            animation: { type: 'string', enum: ['none', 'pulse', 'float', 'spin', 'orbit', 'bob'] },
+            shapes: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  type: {
+                    type: 'string',
+                    enum: ['sphere', 'box', 'cylinder', 'cone', 'torus', 'capsule', 'tube', 'ring', 'octahedron', 'dodecahedron'],
+                  },
+                  pos: { type: 'array', items: { type: 'number' } },
+                  scale: { type: 'array', items: { type: 'number' } },
+                  rot: { type: 'array', items: { type: 'number' } },
+                  color: { type: 'string' },
+                  emissive: { type: 'string' },
+                  emissiveIntensity: { type: 'number' },
+                  roughness: { type: 'number' },
+                  metalness: { type: 'number' },
+                  opacity: { type: 'number' },
+                  points: { type: 'array', items: { type: 'array', items: { type: 'number' } } },
+                  radius: { type: 'number' },
+                },
+                required: ['type', 'pos', 'scale', 'rot', 'color'],
+              },
+            },
+          },
+          required: ['id', 'name', 'shortRole', 'explanation', 'funFact', 'explodeOffset', 'animation', 'shapes'],
+        },
+      },
+      suggestedQuestions: { type: 'array', items: { type: 'string' } },
+    },
+    required: ['detected', 'hint'],
+  };
 
-  const parsed = JSON.parse(extractOutputText(data) || '{}');
+  const backend = getBackendBaseUrl();
+  let parsed: any;
+  if (backend) {
+    const res = await fetch(`${backend}/api/analyze-page`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageBase64: cleanBase64, prompt, schema: pageSchema }),
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json?.error || `Backend error (${res.status})`);
+    parsed = json.parsed || {};
+  } else {
+    const data = await callWithFallback(
+      (model) => ({
+        model,
+        input: [
+          {
+            type: 'user_input',
+            content: [
+              { type: 'text', text: prompt },
+              { type: 'image', data: cleanBase64, mime_type: 'image/jpeg' },
+            ],
+          },
+        ],
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: pageSchema,
+        },
+      }),
+      apiKey
+    );
+    parsed = JSON.parse(extractOutputText(data) || '{}');
+  }
   if (!parsed.detected) {
     return { detected: false, hint: parsed.hint || 'Point at any book page or drawing' };
   }
@@ -247,6 +245,15 @@ Return strictly valid JSON matching the schema.`;
         parsed.voicePersona === 'poet' || parsed.voicePersona === 'storyteller'
           ? 'artpop'
           : parsed.preferredVisual || 'model3d',
+      vrWorldTheme:
+        parsed.vrWorldTheme ||
+        (parsed.voicePersona === 'poet'
+          ? 'twilight_forest'
+          : parsed.voicePersona === 'storyteller' || parsed.voicePersona === 'dramatic'
+          ? 'candlelit_library'
+          : parsed.voicePersona === 'playful'
+          ? 'enchanted_meadow'
+          : 'cosmos'),
       voicePersona: parsed.voicePersona || 'storyteller',
       voiceRate: typeof parsed.voiceRate === 'number' ? Math.max(0.7, Math.min(1.2, parsed.voiceRate)) : 0.94,
       voicePitch: typeof parsed.voicePitch === 'number' ? Math.max(0.8, Math.min(1.2, parsed.voicePitch)) : 1.0,

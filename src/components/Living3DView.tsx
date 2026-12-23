@@ -325,12 +325,31 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
     scene.add(pivot);
 
     // =========================================================================
-    // IMMERSIVE 360° VR ENVIRONMENT (Visible in 'vr' & 'stereo' modes!)
+    // GENRE-THEMED 360° VR WORLDS (Visible in 'vr' & 'stereo' modes!)
     // =========================================================================
+    const vrTheme =
+      page.vrWorldTheme ||
+      (page.voicePersona === 'poet'
+        ? 'twilight_forest'
+        : page.voicePersona === 'storyteller' || page.voicePersona === 'dramatic'
+        ? 'candlelit_library'
+        : page.voicePersona === 'playful'
+        ? 'enchanted_meadow'
+        : 'cosmos');
+
+    const vrBgHex =
+      vrTheme === 'twilight_forest'
+        ? 0x070b1a
+        : vrTheme === 'candlelit_library'
+        ? 0x140c08
+        : vrTheme === 'enchanted_meadow'
+        ? 0x110c24
+        : 0x040712;
+
     const vrWorld = new THREE.Group();
     scene.add(vrWorld);
 
-    // 1. Deep Starfield Sky Dome (260 luminous stars surrounding the user in 360°)
+    // 1. 360° Starfield / Ambient Sky Dome
     const starCount = 260;
     const starPositions = new Float32Array(starCount * 3);
     for (let i = 0; i < starCount; i++) {
@@ -344,25 +363,21 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
     const starGeo = new THREE.BufferGeometry();
     starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
     const starMat = new THREE.PointsMaterial({
-      color: 0xe0f2fe,
-      size: 0.14,
+      color: vrTheme === 'candlelit_library' ? 0xfde68a : 0xe0f2fe,
+      size: vrTheme === 'candlelit_library' ? 0.11 : 0.15,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.88,
     });
     const starField = new THREE.Points(starGeo, starMat);
     vrWorld.add(starField);
 
-    // 2. Glowing Spatial Holodeck Floor Grid & Horizon Halo
-    const floorGrid = new THREE.GridHelper(28, 36, accentColor.getHex(), 0x1e293b);
-    floorGrid.position.y = -0.35;
-    vrWorld.add(floorGrid);
-
+    // 2. Horizon Ring & Volumetric Beam
     const horizonRing = new THREE.Mesh(
-      new THREE.RingGeometry(4.2, 4.35, 72),
+      new THREE.RingGeometry(4.2, 4.38, 72),
       new THREE.MeshBasicMaterial({
         color: accentColor,
         transparent: true,
-        opacity: 0.32,
+        opacity: 0.34,
         side: THREE.DoubleSide,
       })
     );
@@ -370,7 +385,6 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
     horizonRing.position.y = -0.32;
     vrWorld.add(horizonRing);
 
-    // 3. Ethereal Volumetric Light Cone rising from the pedestal
     const beamCone = new THREE.Mesh(
       new THREE.CylinderGeometry(1.55, 0.85, 3.6, 32, 1, true),
       new THREE.MeshBasicMaterial({
@@ -384,22 +398,99 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
     beamCone.position.y = 1.65;
     vrWorld.add(beamCone);
 
-    // 4. Floating Depth Orbs around the user for true 3D VR parallax
+    // 3. Theme-Specific 360° Architecture & Landmarks!
+    if (vrTheme === 'twilight_forest') {
+      // Pine silhouettes ringing the forest clearing + glowing full moon
+      const treeMat = new THREE.MeshPhongMaterial({ color: 0x0f1f2e, shininess: 10 });
+      for (let i = 0; i < 18; i++) {
+        const a = (i / 18) * Math.PI * 2;
+        const dist = 5.4 + (i % 3) * 1.1;
+        const h = 2.8 + (i % 4) * 0.7;
+        const tree = new THREE.Mesh(new THREE.ConeGeometry(0.68, h, 8), treeMat);
+        tree.position.set(Math.cos(a) * dist, h * 0.5 - 0.5, Math.sin(a) * dist);
+        vrWorld.add(tree);
+      }
+      const moon = new THREE.Mesh(
+        new THREE.SphereGeometry(0.95, 24, 24),
+        new THREE.MeshBasicMaterial({ color: 0xfef3c7 })
+      );
+      moon.position.set(-4.5, 5.2, -10.5);
+      vrWorld.add(moon);
+    } else if (vrTheme === 'candlelit_library') {
+      // Warm arched library columns & bookshelves encircling the reader + floating candles
+      const pillarMat = new THREE.MeshPhongMaterial({ color: 0x2c1a12, shininess: 22 });
+      const goldTrim = new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.35 });
+      for (let i = 0; i < 10; i++) {
+        const a = (i / 10) * Math.PI * 2;
+        const dist = 5.8;
+        const shelf = new THREE.Mesh(new THREE.BoxGeometry(1.5, 5.2, 0.45), pillarMat);
+        shelf.position.set(Math.cos(a) * dist, 1.8, Math.sin(a) * dist);
+        shelf.lookAt(0, 1.8, 0);
+        vrWorld.add(shelf);
+        const trim = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.06, 0.48), goldTrim);
+        trim.position.set(Math.cos(a) * dist, 3.8, Math.sin(a) * dist);
+        trim.lookAt(0, 3.8, 0);
+        vrWorld.add(trim);
+      }
+      // Subtle warm wooden floor disc
+      const floor = new THREE.Mesh(
+        new THREE.CircleGeometry(7.2, 48),
+        new THREE.MeshPhongMaterial({ color: 0x1c110c, shininess: 18 })
+      );
+      floor.rotation.x = -Math.PI / 2;
+      floor.position.y = -0.36;
+      vrWorld.add(floor);
+    } else if (vrTheme === 'enchanted_meadow') {
+      // Floating glowing crystal islands around the horizon
+      const crystalMat = new THREE.MeshPhongMaterial({
+        color: 0xa855f7,
+        emissive: 0x6b21a8,
+        emissiveIntensity: 0.45,
+        shininess: 85,
+      });
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        const dist = 4.8 + (i % 3) * 1.2;
+        const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.42 + (i % 2) * 0.2, 0), crystalMat);
+        crystal.position.set(Math.cos(a) * dist, 0.6 + (i % 4) * 0.7, Math.sin(a) * dist);
+        vrWorld.add(crystal);
+      }
+    } else {
+      // Cosmos: glowing holodeck floor grid + distant ringed planet
+      const floorGrid = new THREE.GridHelper(28, 36, accentColor.getHex(), 0x1e293b);
+      floorGrid.position.y = -0.35;
+      vrWorld.add(floorGrid);
+
+      const planet = new THREE.Mesh(
+        new THREE.SphereGeometry(1.1, 24, 24),
+        new THREE.MeshPhongMaterial({ color: 0x38bdf8, emissive: 0x0c4a6e, emissiveIntensity: 0.4, shininess: 40 })
+      );
+      planet.position.set(5.2, 4.4, -11.0);
+      const pRing = new THREE.Mesh(
+        new THREE.RingGeometry(1.5, 2.2, 48),
+        new THREE.MeshBasicMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.45, side: THREE.DoubleSide })
+      );
+      pRing.position.copy(planet.position);
+      pRing.rotation.set(1.1, 0.4, 0.2);
+      vrWorld.add(planet, pRing);
+    }
+
+    // 4. Floating Depth Orbs / Fireflies / Candle Flames for rich 3D parallax
     const ambientOrbs: { mesh: THREE.Mesh; angle: number; radius: number; y: number; speed: number }[] = [];
-    const orbGeo = new THREE.SphereGeometry(0.11, 14, 14);
+    const orbGeo = new THREE.SphereGeometry(vrTheme === 'twilight_forest' ? 0.065 : 0.095, 12, 12);
     const orbMat = new THREE.MeshBasicMaterial({
-      color: accentColor,
+      color: vrTheme === 'twilight_forest' || vrTheme === 'candlelit_library' ? 0xfbbf24 : accentColor,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.68,
     });
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 20; i++) {
       const orb = new THREE.Mesh(orbGeo, orbMat);
-      const a = (i / 16) * Math.PI * 2;
-      const rad = 3.2 + (i % 4) * 1.4;
-      const oy = 0.4 + (i % 5) * 0.65;
+      const a = (i / 20) * Math.PI * 2;
+      const rad = 2.8 + (i % 4) * 1.25;
+      const oy = 0.35 + (i % 5) * 0.68;
       orb.position.set(Math.cos(a) * rad, oy, Math.sin(a) * rad);
       vrWorld.add(orb);
-      ambientOrbs.push({ mesh: orb, angle: a, radius: rad, y: oy, speed: 0.12 + (i % 3) * 0.06 });
+      ambientOrbs.push({ mesh: orb, angle: a, radius: rad, y: oy, speed: 0.1 + (i % 3) * 0.06 });
     }
 
     const stereoCam = new THREE.StereoCamera();
@@ -704,7 +795,7 @@ export const Living3DView: React.FC<Living3DViewProps> = ({
 
       const isVr = st.spatialMode === 'vr' || st.spatialMode === 'stereo';
       vrWorld.visible = isVr;
-      renderer.setClearColor(isVr ? 0x050814 : 0x000000, isVr ? 1 : 0);
+      renderer.setClearColor(isVr ? vrBgHex : 0x000000, isVr ? 1 : 0);
 
       // Animate 360° VR world & apply Gyroscope head-tracking parallax
       if (isVr) {
